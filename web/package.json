@@ -24,7 +24,7 @@
     "gifenc": "^1.0.3",
     "jpeg-js": "^0.4.4",
     "mermaid": "^11.12.0",
-    "next": "15.5.29",
+    "next": "16.5.0",
     "next-auth": "^5.0.0-beta.32",
     "pg": "^8.23.1",
     "playwright-core": "^1.55.0",
