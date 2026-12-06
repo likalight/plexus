@@ -1,4 +1,5 @@
 import { overlapsFor } from "@/lib/awareness";
+import { pendingApprovals } from "@/lib/approvals";
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { db, t } from "@/db";
 import { mergeGate, mustRequestPr } from "./rules";
@@ -53,6 +54,8 @@ export async function taskState(taskId: string, viewer: { userId: string; role: 
     prNeedsApproval: mustRequestPr(ws.rules, viewer.role, viewer.userId),
     /** Teammates' active tasks changing the same files. */
     overlaps: (await overlapsFor(taskId).catch(() => [])).map((o) => ({ ...o, key: `${ws.taskPrefix}-${o.number}` })),
+    /** Agents waiting on the team (Request and Allow modes). */
+    approvals: await pendingApprovals(taskId),
   };
 }
 export type TaskState = NonNullable<Awaited<ReturnType<typeof taskState>>>;

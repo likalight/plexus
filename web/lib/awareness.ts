@@ -43,7 +43,7 @@ export async function teamWork(workspaceId: string, opts: { exclude?: string; re
     ));
   const planned = await plannedFiles(rows.map((r) => r.task.id));
   return rows.map(({ task, owner, ownerEmail }) => ({
-    taskId: task.id, number: task.number, title: task.title, status: task.status,
+    taskId: task.id, number: task.number, title: task.title, status: task.status, repoId: task.repoId, mode: task.agentMode,
     owner: owner ?? ownerEmail ?? "A teammate",
     touched: task.touchedFiles ?? [],
     planned: planned.get(task.id) ?? [],

@@ -6,6 +6,8 @@ import { Markdown } from "@/components/markdown";
 import { Priority, StatusPill, ago } from "@/components/ui";
 import { MermaidChart } from "@/components/mermaid";
 import { saveAskToMemory } from "../../actions";
+import { EFFORTS, MODES, MODE_INFO, agentName, type Mode } from "@/lib/agent-meta";
+import { MODEL_CHOICES } from "@/lib/models";
 
 type S = TaskState & { role: "builder" | "approver" | "admin"; viewers: { userId: string; name: string }[] };
 type Step = S["steps"][number];
@@ -13,7 +15,7 @@ type Msg = S["messages"][number];
 type Run = S["runs"][number];
 
 const RUN_LABEL: Record<string, string> = { plan: "Planner", build: "Builder", review: "Reviewer", qa: "QA", setup: "Setup agent", verify: "Verifier", ask: "Agent" };
-const STEP_ICON: Record<string, string> = { read: "◇", edit: "✎", run: "›", test: "◉", note: "•", think: "…", overlap: "⚠" };
+const STEP_ICON: Record<string, string> = { read: "◇", edit: "✎", run: "›", test: "◉", note: "•", think: "…", overlap: "⚠", approval: "✋" };
 
 export function TaskView({ initial, me, embedded = false }: { initial: S; me: string; embedded?: boolean }) {
   const [s, setS] = useState<S>(initial);
@@ -315,7 +317,10 @@ function AskView({ s, me, active, embedded, onSent, onCancel }: { s: S; me: stri
       <div className="border-t border-line p-3">
         <div className="max-w-3xl mx-auto card p-2">
           <textarea value={v} onChange={(e) => setV(e.target.value)} rows={2} placeholder={active ? "Add to your question; the agent reads it before its next step" : "Ask a follow-up"}
-            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }}
+            onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
+            if (e.key === "Escape" && active) { e.preventDefault(); onCancel(); }
+          }}
             className="w-full resize-none bg-transparent outline-none text-[14px] leading-relaxed placeholder:text-faint" />
           <div className="flex items-center gap-2">
             <span className="text-[12px] text-faint flex-1">Read-only: Ask never changes your code.</span>
@@ -355,9 +360,10 @@ function Session({ s, me, active, onCancel, onSent }: { s: S; me: string; active
             ))}
           </div>
         )}
-        {items.map((it) => it.kind === "msg" ? <Bubble key={it.m.id} m={it.m} s={s} me={me} onSent={onSent} /> : <RunBlock key={it.r.id} r={it.r} steps={it.steps} />)}
+        {items.map((it) => it.kind === "msg" ? <Bubble key={it.m.id} m={it.m} s={s} me={me} onSent={onSent} /> : <RunBlock key={it.r.id} r={it.r} steps={it.steps} taskId={s.task.id} />)}
         <div ref={end} />
       </div>
+      <Approvals s={s} onDone={onSent} />
       <SessionInput s={s} active={active} onCancel={onCancel} onSent={onSent} />
     </section>
   );
@@ -467,7 +473,7 @@ function Questions({ m, s, me, onSent }: { m: Msg; s: S; me: string; onSent: () 
   );
 }
 
-function RunBlock({ r, steps }: { r: Run; steps: Step[] }) {
+function RunBlock({ r, steps, taskId }: { r: Run; steps: Step[]; taskId: string }) {
   const live = r.status === "running" || r.status === "queued";
   const [open, setOpen] = useState(live);
   useEffect(() => { if (live) setOpen(true); }, [live]);
@@ -477,7 +483,7 @@ function RunBlock({ r, steps }: { r: Run; steps: Step[] }) {
     <div className="rounded-lg border border-line bg-panel">
       <button onClick={() => setOpen((o) => !o)} className="w-full flex items-center gap-2 px-3 h-9 text-[13px]">
         <span className={`h-2 w-2 rounded-full ${live ? "live-dot" : ""}`} style={{ background: color }} />
-        <span className="font-medium">{RUN_LABEL[r.kind] ?? r.kind}</span>
+        <span className="font-medium">{agentName(taskId, r.kind)}</span><span className="text-muted">{" · "}{RUN_LABEL[r.kind] ?? r.kind}</span>
         <span suppressHydrationWarning className="text-faint text-[12px]">{r.status === "queued" ? "queued" : live ? "working" : r.status} · {dur > 59 ? `${Math.floor(dur / 60)}m ${dur % 60}s` : `${dur}s`} · {steps.length} steps</span>
         <span className="flex-1" /><span className="text-faint text-[11px] font-mono truncate max-w-28">{r.model.split(":").pop()}</span>
       </button>
@@ -536,15 +542,74 @@ function SessionInput({ s, active, onCancel, onSent }: { s: S; active: Run | nul
     <div className="border-t border-line p-3">
       <div className="card p-2">
         <textarea value={v} onChange={(e) => setV(e.target.value)} rows={2} placeholder={hint}
-          onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
+            if (e.key === "Escape" && active) { e.preventDefault(); onCancel(); }
+          }}
           className="w-full resize-none bg-transparent outline-none text-[13px] leading-relaxed placeholder:text-faint" />
         <div className="flex items-center gap-2">
           {active && <Elapsed since={active.startedAt ?? active.createdAt} label={RUN_LABEL[active.kind] ?? "Agent"} queued={active.status === "queued"} />}
-          {active && <button onClick={onCancel} className="btn-ghost h-7 text-danger">Stop</button>}
+          {active && <button onClick={onCancel} className="btn-ghost h-7 text-danger" title="Esc">Stop</button>}
+          {!active && s.task.kind === "change" && <AgentControls s={s} onChanged={onSent} />}
           <span className="flex-1" />
           <button onClick={send} disabled={!v.trim() || busy} className="btn-primary h-7">Send</button>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** The task's agent: which coding agent and model, how hard it thinks, and what it may do without asking. */
+function AgentControls({ s, onChanged }: { s: S; onChanged: () => void }) {
+  const set = async (x: Record<string, string>) => {
+    await fetch(`/api/tasks/${s.task.id}/actions`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "set", ...x }) });
+    onChanged();
+  };
+  const model = s.task.model ?? "";
+  const known = MODEL_CHOICES.some((m) => m.id === model);
+  const mode = (s.task.agentMode ?? "full") as Mode;
+  const pill = "h-7 rounded-[var(--radius-control)] border border-line bg-bg px-2 text-[12px] text-muted hover:border-line-strong";
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+      <label className="sr-only" htmlFor="agent-model">Agent and model</label>
+      <select id="agent-model" value={known ? model : ""} onChange={(e) => e.target.value && set({ model: e.target.value })} className={`${pill} max-w-44`} title="Agent and model">
+        {!known && <option value="">{model ? model.replace(/^[\w-]+:/, "") : "Workspace default"}</option>}
+        {MODEL_CHOICES.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+      </select>
+      <label className="sr-only" htmlFor="agent-effort">Effort</label>
+      <select id="agent-effort" value={s.task.effort ?? "medium"} onChange={(e) => set({ effort: e.target.value })} className={pill} title="How hard the agent thinks">
+        {EFFORTS.map((x) => <option key={x} value={x}>{x[0].toUpperCase() + x.slice(1)} effort</option>)}
+      </select>
+      <label className="sr-only" htmlFor="agent-mode">Permission mode</label>
+      <select id="agent-mode" value={mode} onChange={(e) => set({ agentMode: e.target.value })} className={pill} title={MODE_INFO[mode].hint}>
+        {MODES.map((m) => <option key={m} value={m}>{MODE_INFO[m].label}: {MODE_INFO[m].hint}</option>)}
+      </select>
+    </div>
+  );
+}
+
+/** An agent is waiting for the team's OK (Request or Allow mode). Anyone on the task can answer. */
+function Approvals({ s, onDone }: { s: S; onDone: () => void }) {
+  const [busy, setBusy] = useState("");
+  if (!s.approvals?.length) return null;
+  const answer = async (id: string, approve: boolean) => {
+    setBusy(id);
+    await fetch(`/api/tasks/${s.task.id}/actions`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "approval", approvalId: id, approve }) });
+    setBusy(""); onDone();
+  };
+  return (
+    <div className="border-t border-line px-3 pt-3 space-y-2" role="region" aria-label="Waiting for approval">
+      {s.approvals.map((a) => (
+        <div key={a.id} className="rounded-lg border border-accent/40 bg-accent/5 p-3">
+          <div className="text-[12px] text-accent">{agentName(s.task.id, "build")} wants to {a.kind === "command" ? "run a command" : "change a file"}</div>
+          <div className="mt-1 text-[13px] font-mono break-all">{a.summary}</div>
+          {a.detail && a.kind === "edit" && <pre className="mt-2 max-h-32 overflow-auto rounded bg-bg border border-line p-2 text-[11px] whitespace-pre-wrap scroll-thin">{a.detail}</pre>}
+          <div className="mt-2 flex gap-2">
+            <button disabled={!!busy} onClick={() => answer(a.id, true)} className="btn-primary h-7">Approve</button>
+            <button disabled={!!busy} onClick={() => answer(a.id, false)} className="btn-secondary h-7">Decline</button>
+          </div>
+        </div>
+      ))}
     </div>
   );
 }

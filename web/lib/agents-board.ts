@@ -1,44 +1,55 @@
 import { and, desc, eq, gt, inArray } from "drizzle-orm";
 import { db, t } from "@/db";
 import { teamWork } from "@/lib/awareness";
+import { agentName } from "@/lib/agent-meta";
 
-const RUN_LABEL: Record<string, string> = { plan: "Planner", build: "Builder", review: "Reviewer", qa: "QA", setup: "Setup", verify: "Verifier", ask: "Agent" };
+const ROLE: Record<string, string> = { plan: "Planner", build: "Builder", review: "Reviewer", qa: "QA", ask: "Agent" };
+const engine = (m: string | null | undefined) => !m ? "" : m.startsWith("claude-code:") ? `Claude Code · ${m.split(":")[1].replace("claude-", "")}`
+  : m.startsWith("codex:") ? "Codex" : m.startsWith("mock:") ? "Demo model" : m.replace(/^[\w-]+:/, "");
 
-/** One live view of the team's agents: who owns each, what it's doing now, which files it's touching, who's watching. */
+/**
+ * The team's agents as a map: repository → task → the named agents working on it (planner, builder, reviewer, QA),
+ * with what each is doing now, the files each task touches, who's watching, and where tasks collide.
+ */
 export async function agentsBoard(workspaceId: string, prefix: string) {
   const work = await teamWork(workspaceId);
   const ids = work.map((w) => w.taskId);
-  if (!ids.length) return { agents: [], files: [] as { path: string; tasks: string[] }[] };
-  const [runs, steps, viewers] = await Promise.all([
+  const repoRows = await db.select({ id: t.repos.id, name: t.repos.fullName }).from(t.repos).where(eq(t.repos.workspaceId, workspaceId));
+  if (!ids.length) return { repos: [] as Repo[], files: [] as { path: string; tasks: string[] }[], running: 0, waiting: 0 };
+  const [runs, steps, viewers, waits] = await Promise.all([
     db.select().from(t.agentRuns).where(inArray(t.agentRuns.taskId, ids)).orderBy(desc(t.agentRuns.createdAt)),
-    db.select({ taskId: t.runSteps.taskId, summary: t.runSteps.summary, kind: t.runSteps.kind, at: t.runSteps.createdAt })
-      .from(t.runSteps).where(inArray(t.runSteps.taskId, ids)).orderBy(desc(t.runSteps.createdAt)).limit(400),
+    db.select({ runId: t.runSteps.runId, summary: t.runSteps.summary }).from(t.runSteps).where(inArray(t.runSteps.taskId, ids)).orderBy(desc(t.runSteps.createdAt)).limit(600),
     db.select().from(t.taskViewers).where(and(inArray(t.taskViewers.taskId, ids), gt(t.taskViewers.seenAt, new Date(Date.now() - 15_000)))),
+    db.select({ taskId: t.approvals.taskId }).from(t.approvals).where(and(inArray(t.approvals.taskId, ids), eq(t.approvals.status, "pending"))),
   ]);
-  const agents = work.map((w) => {
-    const run = runs.find((r) => r.taskId === w.taskId);
-    const live = run && (run.status === "running" || run.status === "queued");
-    const last = steps.find((s) => s.taskId === w.taskId);
+  let running = 0;
+  const tasks = work.map((w) => {
+    const agents = (["plan", "build", "review", "qa"] as const).flatMap((kind) => {
+      const r = runs.find((x) => x.taskId === w.taskId && x.kind === kind);
+      if (!r) return [];
+      const live = r.status === "running" || r.status === "queued";
+      if (live) running++;
+      const last = steps.find((x) => x.runId === r.id);
+      return [{ name: agentName(w.taskId, kind), role: ROLE[kind], engine: engine(r.model), active: live,
+        doing: live ? (r.status === "queued" ? "Queued" : last?.summary ?? "Starting…") : r.status === "failed" ? "Last run failed" : last?.summary ?? "Done" }];
+    });
     return {
-      taskId: w.taskId, key: `${prefix}-${w.number}`, number: w.number, title: w.title, owner: w.owner, status: w.status,
-      agent: live ? `${RUN_LABEL[run!.kind] ?? "Agent"}${run!.status === "queued" ? " (queued)" : ""}` : null,
-      startedAt: live ? run!.startedAt ?? run!.createdAt : null,
-      doing: live ? last?.summary ?? "Starting…" : waitingOn(w.status, run?.status),
-      model: run?.model ?? null,
+      taskId: w.taskId, key: `${prefix}-${w.number}`, number: w.number, title: w.title, owner: w.owner, status: w.status, repoId: w.repoId, mode: w.mode,
       files: [...new Set([...w.touched, ...w.planned])].slice(0, 20),
       watching: viewers.filter((v) => v.taskId === w.taskId).map((v) => v.name),
+      waitingOnApproval: waits.some((x) => x.taskId === w.taskId),
+      agents,
     };
-  }).sort((a, b) => Number(!!b.agent) - Number(!!a.agent));
-  // Files more than one task is changing: where collisions will happen.
+  });
+  const repos: Repo[] = repoRows.map((r) => ({ id: r.id, name: r.name.replace(/^local:.*\//, ""), tasks: tasks.filter((x) => x.repoId === r.id) }))
+    .filter((r) => r.tasks.length);
+  const loose = tasks.filter((x) => !x.repoId);
+  if (loose.length) repos.push({ id: "none", name: "No repository", tasks: loose });
   const byFile = new Map<string, string[]>();
-  for (const a of agents) for (const f of a.files) byFile.set(f, [...(byFile.get(f) ?? []), a.key]);
-  const files = [...byFile.entries()].filter(([, k]) => k.length > 1).map(([path, tasks]) => ({ path, tasks }));
-  return { agents, files };
+  for (const x of tasks) for (const f of x.files) byFile.set(f, [...(byFile.get(f) ?? []), x.key]);
+  const files = [...byFile.entries()].filter(([, k]) => k.length > 1).map(([path, keys]) => ({ path, tasks: keys }));
+  return { repos, files, running, waiting: tasks.filter((x) => !x.agents.some((a) => a.active)).length };
 }
 
-function waitingOn(status: string, last?: string) {
-  if (last === "failed") return "Last run failed";
-  if (status === "planning") return "Waiting for the team: plan or questions";
-  if (status === "in_review") return "Built. Waiting for review and merge";
-  return "Idle";
-}
+type Repo = { id: string; name: string; tasks: { taskId: string; key: string; number: number; title: string; owner: string; status: string; repoId: string | null; mode: string;
+  files: string[]; watching: string[]; waitingOnApproval: boolean; agents: { name: string; role: string; engine: string; active: boolean; doing: string }[] }[] };

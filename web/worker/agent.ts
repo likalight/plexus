@@ -1,5 +1,6 @@
 import { eventKey } from "@/lib/event";
 import { addTouched, othersOnFile, teammatesNote } from "@/lib/awareness";
+import { APPROVAL_TIMEOUT_MS, asEffort, asMode, needsApproval, requestApproval, waitForDecision } from "@/lib/approvals";
 import { diffFiles } from "@/lib/support";
 import { and, asc, eq, isNull, gt, desc, sql } from "drizzle-orm";
 import { db, t, notifyTask } from "@/db";
@@ -62,6 +63,7 @@ const PLAN_TOOL = tool("submit_plan", "Submit the implementation plan with its b
   size: { type: "string", enum: ["S", "M", "L", "XL"], description: "Rough size: S = a few lines in one file, M = a few files, L = a feature across layers, XL = several days or risky." },
 }, ["plan_md"]);
 const RUN_TOOL = WRITE_TOOLS.find((x) => x.name === "run")!;
+const FINISH_TOOL = WRITE_TOOLS.find((x) => x.name === "finish")!;
 const SETUP_TOOL = tool("submit_setup", "Submit the environment setup once setup and the main flow work from the repo root.", {
   brief_md: { type: "string", description: "Findings brief in markdown with sections: What the app is, Topology, Runtime and dependencies, Main flow, Data and safety boundaries, External services, Unknowns, Estimates." },
   setup_command: { type: "string", description: "Idempotent shell command(s) that install everything from a fresh checkout." },
@@ -215,8 +217,27 @@ async function noteTouched(run: Run, path: string) {
   await step(run, "overlap", `Heads up: ${others.map((o) => `${ws?.p ?? "TASK"}-${o.number} (${o.owner})`).join(", ")} also ${others.length > 1 ? "change" : "changes"} ${path}`, undefined, false);
 }
 
+/** In Request and Allow modes, ask the team before an edit or command; returns a refusal to hand back to the agent, or null to go ahead. */
+async function gate(run: Run, kind: "edit" | "command", summary: string, detail?: string): Promise<string | null> {
+  if (run.kind !== "build" || run.id.startsWith("eval:")) return null;
+  const [task] = await db.select({ mode: t.tasks.agentMode }).from(t.tasks).where(eq(t.tasks.id, run.taskId));
+  if (!needsApproval(asMode(task?.mode), kind)) return null;
+  const a = await requestApproval({ taskId: run.taskId, runId: run.id, kind, summary, detail });
+  if (!a) return null;
+  await step(run, "approval", `Waiting for the team to approve: ${summary}`);
+  const cancelled = async () => (await db.select({ s: t.agentRuns.status }).from(t.agentRuns).where(eq(t.agentRuns.id, run.id)))[0]?.s === "cancelled";
+  const d = await waitForDecision(a.id, APPROVAL_TIMEOUT_MS, cancelled);
+  if (d === "approved") { await step(run, "approval", `Approved: ${summary}`); return null; }
+  await step(run, "approval", `${d === "denied" ? "Declined" : "No answer"}: ${summary}`, undefined, false);
+  return d === "denied" ? "The team declined this action. Find another way, or explain what you need and why." : "Nobody on the team answered in time, so this did not run. Carry on without it or explain what you need.";
+}
+
 export async function runTool(name: string, input: Record<string, unknown>, box: string, run: Run): Promise<{ out: string; err?: boolean }> {
   const s = (k: string) => String(input[k] ?? "");
+  const gated = name === "write_file" || name === "edit_file" ? gate(run, "edit", `${name === "write_file" ? "Write" : "Edit"} ${s("path")}`, name === "write_file" ? s("content") : s("new_text"))
+    : name === "run" ? gate(run, "command", `Run: ${s("cmd").slice(0, 200)}`, s("cmd")) : null;
+  const refusal = gated ? await gated : null;
+  if (refusal) return { out: refusal, err: true };
   try {
     switch (name) {
       case "list_files": {
@@ -406,6 +427,7 @@ async function loopOnce(run: Run, task: Task, ctx: Awaited<ReturnType<typeof con
     return cliLoop({
       run, task, box, system: systemPrompt(run.kind, ctx), prompt: firstUser,
       tools: tools.filter((x) => terminal.has(x.name) && x.name !== "finish"), write: tools.some((x) => x.name === "write_file"),
+      mode: run.kind === "build" ? asMode(task.agentMode) : "full", effort: asEffort(task.effort),
       shell: ctx.ws.rules?.readOnlyShell !== false || !["plan", "review", "ask"].includes(run.kind),
       step: (k, sm, d, ok) => step(run, k, sm, d, ok), steering: () => steering(run), checkCap: () => enforceCap(run, ctx.ws),
     });
@@ -422,7 +444,7 @@ async function loopOnce(run: Run, task: Task, ctx: Awaited<ReturnType<typeof con
       await step(run, "note", `Picked up ${notes.length} message(s) from the team`);
     }
     const system = systemPrompt(run.kind, ctx);
-    const res = await chat({ modelId: run.model, apiKey: key, system, messages, tools });
+    const res = await chat({ modelId: run.model, apiKey: key, system, messages, tools, effort: asEffort(task.effort) });
     await db.update(t.agentRuns).set({ inputTokens: sql`${t.agentRuns.inputTokens} + ${res.usage.input}`, outputTokens: sql`${t.agentRuns.outputTokens} + ${res.usage.output}` }).where(eq(t.agentRuns.id, run.id));
     messages.push({ role: "assistant", content: res.content });
     const text = res.content.filter((b) => b.type === "text").map((b) => (b as { text: string }).text).join("\n").trim();
@@ -439,7 +461,9 @@ async function loopOnce(run: Run, task: Task, ctx: Awaited<ReturnType<typeof con
         await saveTrace(run, task, ctx, system, [...messages.slice(0, -1), { role: "assistant", content: res.content.filter((b) => b.type !== "tool_use" || b.id === c.id) }], tools);
         return { name: c.name, input: c.input };
       }
-      const r = await runTool(c.name, c.input, box, run);
+      // Only tools this run was given may run: Plan mode, for one, gives builders no editing or shell tools.
+      const r = tools.some((x) => x.name === c.name) ? await runTool(c.name, c.input, box, run)
+        : { out: `The tool ${c.name} isn't available in this run${asMode(task.agentMode) === "plan" ? " (the team set Plan mode: no edits or commands)" : ""}.`, err: true };
       results.push({ type: "tool_result", tool_use_id: c.id, content: r.out || "(empty)", is_error: r.err });
     }
     messages.push({ role: "user", content: results });
@@ -632,8 +656,9 @@ export async function execute(run: Run) {
     const { box, imagesNote } = await prepareBox(task, ctx.repo, run);
     const [plan] = await db.select().from(t.plans).where(eq(t.plans.taskId, task.id)).orderBy(desc(t.plans.version)).limit(1);
     const variant = plan?.chosenVariant != null ? plan.variants[plan.chosenVariant] : null;
-    const out = await loop(run, task, ctx, box, [...READ_TOOLS, ...WRITE_TOOLS, PAGE_TOOL],
-      `${ask}\n\nApproved plan:\n${plan?.bodyMd ?? "(no plan; infer from the request)"}${variant ? `\n\nChosen option: ${variant.title} — ${variant.summary}` : ""}${imagesNote}`);
+    const planOnly = asMode(task.agentMode) === "plan";
+    const out = await loop(run, task, ctx, box, planOnly ? [...READ_TOOLS, FINISH_TOOL, PAGE_TOOL] : [...READ_TOOLS, ...WRITE_TOOLS, PAGE_TOOL],
+      `${planOnly ? "PLAN MODE: the team has not allowed edits. Do not change any file or run commands. Read the code and describe, file by file, exactly what you would change, then call finish with that as the summary.\n\n" : ""}${ask}\n\nApproved plan:\n${plan?.bodyMd ?? "(no plan; infer from the request)"}${variant ? `\n\nChosen option: ${variant.title} — ${variant.summary}` : ""}${imagesNote}`);
     await agentSay(task, String(out.input.summary ?? "Build finished."));
     // What an eval replays: the commit this build started from and the change it made.
     if (ctx.repo) {

@@ -16,6 +16,7 @@ import { decrypt, decryptJson, encrypt } from "./crypto";
 import { MAX_PAGE_BYTES, PAGE_GUIDE, savePage } from "./pages";
 import type { Tool } from "./llm";
 import type { CliState } from "@/db/schema";
+import { describeToolCall, hookMatcher, hookScript, requestApproval, type Effort, type Mode } from "./approvals";
 
 type Run = typeof t.agentRuns.$inferSelect;
 type Task = typeof t.tasks.$inferSelect;
@@ -144,7 +145,10 @@ async function mcpServersFor(workspaceId: string) {
 }
 
 /** The command line for one segment of a run. Segment 1 starts fresh; later ones resume with new messages. */
-function command(engine: Engine, model: string, o: { promptFile: string; sysFile: string; write: boolean; shell: boolean; resume: string | null; mcp?: { file: string; names: string[] }; readOnlyTools?: string }) {
+const THINKING: Record<Effort, number> = { low: 0, medium: 8000, high: 32000 };
+
+function command(engine: Engine, model: string, o: { promptFile: string; sysFile: string; write: boolean; shell: boolean; resume: string | null; mcp?: { file: string; names: string[] }; readOnlyTools?: string; settingsFile?: string | null; effort?: Effort; mode?: Mode }) {
+  const effort = o.effort ?? "medium";
   if (engine === "claude-code") {
     // A repo can set exactly which tools read-only agents (plan, review, Ask) get; editing tools stay blocked either way.
     const custom = !o.write && o.readOnlyTools?.trim()
@@ -153,7 +157,9 @@ function command(engine: Engine, model: string, o: { promptFile: string; sysFile
     const base = custom || (o.write ? "Read,Edit,MultiEdit,Write,Bash,Glob,Grep,TodoWrite" : o.shell ? "Read,Bash,Glob,Grep,TodoWrite" : "Read,Glob,Grep,TodoWrite");
     const tools = [base, ...(o.mcp?.names ?? []).map((n) => `mcp__${n}`)].join(",");
     return [
+      `MAX_THINKING_TOKENS=${THINKING[effort]}`,
       "claude", "-p", `"$(cat ${o.promptFile})"`, "--output-format", "stream-json", "--verbose",
+      ...(o.settingsFile ? ["--settings", q(o.settingsFile)] : []),
       ...(model && model !== "default" ? ["--model", q(model)] : []),
       "--max-turns", "120", "--append-system-prompt", `"$(cat ${o.sysFile})"`,
       "--allowedTools", q(tools), ...(o.write ? [] : ["--disallowedTools", q(`Edit,MultiEdit,Write,NotebookEdit${o.shell ? "" : ",Bash"}`)]),
@@ -162,8 +168,10 @@ function command(engine: Engine, model: string, o: { promptFile: string; sysFile
     ].join(" ");
   }
   // Codex: the sandbox already isolates the run, so Codex's own sandbox is turned off.
+  // Codex runs headless, so it can't stop to ask: Plan mode makes it read-only; other modes run as Full (the task sandbox still isolates it).
   const base = ["codex", "exec", ...(o.resume ? ["resume", q(o.resume)] : []), "--json", "--skip-git-repo-check",
-    "--dangerously-bypass-approvals-and-sandbox", ...(model && model !== "default" ? ["--model", q(model)] : [])];
+    ...(o.mode === "plan" || !o.write ? ["--sandbox", "read-only"] : ["--dangerously-bypass-approvals-and-sandbox"]),
+    "-c", q(`model_reasoning_effort="${effort}"`), ...(model && model !== "default" ? ["--model", q(model)] : [])];
   return [...base, `"$(cat ${o.sysFile}; echo; cat ${o.promptFile})"`].join(" ");
 }
 
@@ -250,6 +258,7 @@ export async function cliLoop(o: {
   run: Run; task: Task; box: string; system: string; prompt: string; tools: Tool[]; write: boolean; shell?: boolean;
   step: (kind: string, summary: string, detail?: string, ok?: boolean) => Promise<void>;
   steering: () => Promise<string[]>; checkCap?: () => Promise<void>;
+  mode?: Mode; effort?: Effort;
 }): Promise<{ name: string; input: Record<string, unknown> }> {
   const { run, task, box } = o;
   const engine = engineOf(run.model);
@@ -261,6 +270,29 @@ export async function cliLoop(o: {
   const proofFile = `${D}/${id}-proof.json`;
 
   const [repoRow] = task.repoId ? await db.select({ readOnlyTools: t.repos.readOnlyTools }).from(t.repos).where(eq(t.repos.id, task.repoId)) : [];
+  // Request and Allow modes: Claude Code asks the team through a hook before gated tools run.
+  const gateTools = engine === "claude-code" && o.write && o.mode ? hookMatcher(o.mode) : null;
+  const approvalDir = `${D}/${id}-approvals`;
+  const syncApprovals = async () => {
+    if (!gateTools) return;
+    const ls = await sbx.sh(box, `cd ${approvalDir} 2>/dev/null && for f in *.req; do [ -f "$f" ] || continue; echo "@@${"$"}{f%.req}"; head -c 20000 "$f"; echo; done`, 15_000);
+    for (const block of ls.out.split("@@").slice(1)) {
+      const nl = block.indexOf("\n"); const key = block.slice(0, nl).trim(); const raw = block.slice(nl + 1).trim();
+      if (!key) continue;
+      const d = describeToolCall(raw);
+      const made = await requestApproval({ taskId: run.taskId, runId: run.id, kind: d.kind, summary: d.summary, detail: d.detail, externalKey: key });
+      if (made) await o.step("approval", `Waiting for the team to approve: ${d.summary}`);
+    }
+    const decided = (await db.select().from(t.approvals).where(eq(t.approvals.runId, run.id)))
+      .filter((a) => a.externalKey && a.status !== "pending" && !(state.answered ?? []).includes(a.externalKey));
+    for (const a of decided) {
+      const ok = a.status === "approved";
+      await sbx.sh(box, `cd ${approvalDir} && ${ok ? `touch ${a.externalKey}.ok` : `printf %s ${q(a.status === "expired" ? "Nobody answered in time." : "")} > ${a.externalKey}.no`}`, 10_000);
+      await o.step("approval", `${ok ? "Approved" : a.status === "denied" ? "Declined" : "No answer"}: ${a.summary}`, undefined, ok);
+      state = { ...state, answered: [...(state.answered ?? []), a.externalKey!] };
+      await setState(run.id, state);
+    }
+  };
   const launch = async (prompt: string, resume: string | null) => {
     const cli = await ensureCli(box, engine);
     const creds = await credentials(task, engine);
@@ -274,12 +306,17 @@ export async function cliLoop(o: {
       `cat > ${D}/${id}-sys.txt <<'PLEXUS_EOF'\n${o.system}\nPLEXUS_EOF`,
       `cat > ${D}/${id}-env <<'PLEXUS_EOF'\n${Object.entries(creds.env).map(([k, v]) => `export ${k}=${q(v)}`).join("\n")}\nPLEXUS_EOF`,
       ...(engine === "claude-code" && mcp.names.length ? [`cat > ${D}/${id}-mcp.json <<'PLEXUS_EOF'\n${mcp.json}\nPLEXUS_EOF`] : []),
+      ...(gateTools ? [
+        `mkdir -p ${approvalDir}`,
+        `cat > ${D}/${id}-hook.sh <<'PLEXUS_EOF'\n${hookScript(approvalDir)}\nPLEXUS_EOF`, `chmod +x ${D}/${id}-hook.sh`,
+        `cat > ${D}/${id}-settings.json <<'PLEXUS_EOF'\n${JSON.stringify({ hooks: { PreToolUse: [{ matcher: gateTools, hooks: [{ type: "command", command: `${D}/${id}-hook.sh`, timeout: 900 }] }] } })}\nPLEXUS_EOF`,
+      ] : []),
       ...creds.files.map((f) => `mkdir -p "$HOME/${f.path.split("/").slice(0, -1).join("/")}" && cat > "$HOME/${f.path}" <<'PLEXUS_EOF'\n${f.content}\nPLEXUS_EOF`),
     ];
     const w = await sbx.sh(box, files.join("\n"), 20_000);
     if (w.code !== 0) throw new Error(`Couldn't prepare the agent: ${w.out.slice(-400)}`);
     // A workspace endpoint that names its own model (e.g. a Bedrock inference profile) wins over the picker.
-    const cmd = command(engine, creds.env.ANTHROPIC_MODEL ? "default" : model, { promptFile: `${D}/${id}-prompt.txt`, sysFile: `${D}/${id}-sys.txt`, write: o.write, shell: o.shell !== false, resume, mcp: { file: `${D}/${id}-mcp.json`, names: mcp.names }, readOnlyTools: repoRow?.readOnlyTools });
+    const cmd = command(engine, creds.env.ANTHROPIC_MODEL ? "default" : model, { promptFile: `${D}/${id}-prompt.txt`, sysFile: `${D}/${id}-sys.txt`, write: o.write, shell: o.shell !== false, resume, mcp: { file: `${D}/${id}-mcp.json`, names: mcp.names }, readOnlyTools: repoRow?.readOnlyTools, settingsFile: gateTools ? `${D}/${id}-settings.json` : null, effort: o.effort, mode: o.mode });
     // Secrets are read from a private file that deletes itself as the agent starts.
     const script = `. ${D}/${id}-env; rm -f ${D}/${id}-env; export PATH=${cli}/bin:$PATH; export PLEXUS_PROOF=${proofFile}; mkdir -p ${D}/${id}-pages; export PLEXUS_PAGES=${D}/${id}-pages; `
       + `setsid bash -c ${q(`${cmd} > ${D}/${id}-${seg}.jsonl 2> ${D}/${id}-${seg}.err < /dev/null; echo $? > ${D}/${id}-${seg}.exit`)} & echo $! > ${D}/${id}.pid`;
@@ -302,6 +339,7 @@ export async function cliLoop(o: {
     const [cur] = await db.select({ status: t.agentRuns.status }).from(t.agentRuns).where(eq(t.agentRuns.id, run.id));
     if (cur.status === "cancelled") { await stop(); throw new Error("cancelled"); }
     if (o.checkCap) { try { await o.checkCap(); } catch (e) { await stop(); throw e; } }
+    await syncApprovals().catch((e) => console.error("approvals", e));
 
     const log = `${D}/${id}-${state.seg}`;
     const r = await sbx.sh(box, `tail -c +${state.offset + 1} ${log}.jsonl 2>/dev/null | head -c 400000; printf '\\n__PLEXUS__'; cat ${log}.exit 2>/dev/null`, 30_000);
@@ -334,6 +372,7 @@ export async function cliLoop(o: {
       const err = (await sbx.sh(box, `tail -c 1500 ${log}.err 2>/dev/null`, 10_000)).out.trim();
       if (engine === "codex") await saveRefreshedCodexLogin(box, task);
       await collectPages(box, `${D}/${id}-pages`, run, o.step);
+      if (!o.write && run.kind === "build") return { name: "finish", input: { summary: state.result ?? "Planned the change without editing (Plan mode).", flows: [] } };
       if (o.write) {
         const proof = (await sbx.sh(box, `cat ${proofFile} 2>/dev/null`, 10_000)).out.trim();
         let parsed: Record<string, unknown> = {};

@@ -7,7 +7,7 @@ export type PlanQuestion = { id: string; tag?: string; area?: Area; title: strin
 export type Answer = { value: string; letter?: string; by: string; byName: string; at: string };
 export type Severity = "critical" | "high" | "medium" | "low";
 export type Finding = { severity: Severity; title: string; detail?: string; file?: string };
-export type CliState = { seg: number; offset: number; sessionId?: string | null; result?: string | null; pid?: boolean };
+export type CliState = { seg: number; offset: number; sessionId?: string | null; result?: string | null; pid?: boolean; answered?: string[] };
 export type Rules = {
   /** Lock Merge for these roles until the review agent passes on the latest build. */
   reviewGate?: { roles: ("builder" | "approver" | "admin")[]; people?: string[]; block: Severity[]; freshPerBuild: boolean; skill?: string | null };
@@ -209,6 +209,10 @@ export const tasks = pgTable("tasks", {
   lastDiff: text("last_diff"),
   /** Files this task's agents have written or changed so far: what overlap warnings and teammates' agents see. */
   touchedFiles: jsonb("touched_files").$type<string[]>().notNull().default([]),
+  /** What the task's agents may do without asking: plan (no edits) | request (ask before every action) | allow (edits free, ask before commands) | full. */
+  agentMode: text("agent_mode").notNull().default("full"),
+  /** How hard the agents think: low | medium | high. */
+  effort: text().notNull().default("medium"),
   archived: boolean().notNull().default(false),
   /** Rough size the planner gives the change: S, M, L or XL. */
   size: text(),
@@ -288,6 +292,22 @@ export const connectCodes = pgTable("connect_codes", {
   linked: jsonb().$type<string[]>(),
   createdAt: created(),
 });
+
+/** An agent asking the team before it acts (permission modes Request and Allow). Any member can answer. */
+export const approvals = pgTable("approvals", {
+  id: uuid().primaryKey().defaultRandom(),
+  taskId: uuid().notNull().references(() => tasks.id, { onDelete: "cascade" }),
+  runId: uuid().references(() => agentRuns.id, { onDelete: "cascade" }),
+  /** The agent's own id for the request (coding agents' hook files), so it's recorded once. */
+  externalKey: text("external_key"),
+  kind: text().notNull(), // edit | command
+  summary: text().notNull(),
+  detail: text(),
+  status: text().notNull().default("pending"), // pending | approved | denied | expired
+  decidedBy: text().references(() => users.id, { onDelete: "set null" }),
+  decidedAt: ts(),
+  createdAt: created(),
+}, (t) => [index().on(t.taskId, t.status), uniqueIndex().on(t.runId, t.externalKey)]);
 
 /* ---------- Support and product memory ---------- */
 export type TicketStatus = "new" | "waiting" | "investigating" | "escalated" | "solved";

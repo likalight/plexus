@@ -141,6 +141,13 @@
       "when": 1796522953246,
       "tag": "0019_task_touched_files",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1796524361267,
+      "tag": "0020_agent_modes_approvals",
+      "breakpoints": true
     }
   ]
 }

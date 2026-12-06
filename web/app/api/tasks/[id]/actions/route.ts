@@ -5,6 +5,7 @@ import { HttpError, requireTaskAccess, route, atLeast } from "@/lib/authz";
 import { activeRun } from "@/lib/queries";
 import { createTask, personalModel, queueRun } from "@/lib/tasks";
 import { isCliModel } from "@/lib/engines";
+import { MODE_INFO, decide } from "@/lib/approvals";
 import { mustRequestPr, mergeGate } from "@/lib/rules";
 import { onTaskMerged } from "@/lib/support";
 import { fireEvent } from "@/lib/automations";
@@ -37,7 +38,10 @@ const Body = z.discriminatedUnion("action", [
   z.object({ action: z.literal("reopen") }),
   z.object({ action: z.literal("set"), priority: z.enum(["high", "medium", "low"]).optional(), title: z.string().min(1).max(200).optional(),
     status: z.enum(["planning", "in_progress", "in_review", "done", "cancelled"]).optional(),
-    size: z.enum(["S", "M", "L", "XL"]).nullable().optional(), projectId: z.string().uuid().nullable().optional() }),
+    size: z.enum(["S", "M", "L", "XL"]).nullable().optional(), projectId: z.string().uuid().nullable().optional(),
+    agentMode: z.enum(["plan", "request", "allow", "full"]).optional(), effort: z.enum(["low", "medium", "high"]).optional(),
+    model: z.string().min(3).max(200).regex(/^[\w.-]+:[\w./:-]+$/).optional() }),
+  z.object({ action: z.literal("approval"), approvalId: z.string().uuid(), approve: z.boolean() }),
   z.object({ action: z.literal("create_project"), name: z.string().trim().min(1).max(60), color: z.string().regex(/^#[0-9a-f]{6}$/i).optional() }),
   z.object({ action: z.literal("delete") }),
 ]);
@@ -248,12 +252,23 @@ export const POST = route(async (req: Request, { params }: { params: Promise<{ i
       await log("task.handed_off", { to: b.to });
       break;
     }
+    case "approval": {
+      // Any teammate on the task can answer an agent's request.
+      const a = await decide(b.approvalId, id, user.id, b.approve);
+      if (!a) throw new HttpError(409, "That request was already answered");
+      await log(b.approve ? "approval.approved" : "approval.denied", { summary: a.summary });
+      break;
+    }
     case "set": {
       const v: Partial<typeof t.tasks.$inferSelect> = {};
       if (b.priority) v.priority = b.priority;
       if (b.title) v.title = b.title;
       if (b.status) v.status = b.status;
       if (b.size !== undefined) v.size = b.size;
+      if (b.agentMode) v.agentMode = b.agentMode;
+      if (b.effort) v.effort = b.effort;
+      if (b.model) v.model = b.model;
+      if (b.agentMode || b.effort || b.model) await say(id, `${actor} set the agents to ${[b.agentMode && `${MODE_INFO[b.agentMode].label} mode`, b.effort && `${b.effort} effort`, b.model && b.model.replace(/^[\w-]+:/, "")].filter(Boolean).join(", ")}.`);
       if (b.projectId !== undefined) {
         if (b.projectId) {
           const [p] = await db.select({ id: t.projects.id }).from(t.projects).where(and(eq(t.projects.id, b.projectId), eq(t.projects.workspaceId, ws.id)));

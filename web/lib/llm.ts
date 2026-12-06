@@ -28,6 +28,8 @@ export function splitModel(id: string): { provider: Provider; model: string } {
 
 export async function chat(opts: {
   modelId: string; apiKey: string | null; system: string; messages: Msg[]; tools: Tool[]; maxTokens?: number;
+  /** low | medium | high: reasoning effort for models that take it (OpenAI reasoning models). */
+  effort?: "low" | "medium" | "high";
 }): Promise<ChatResult> {
   const { provider, model } = splitModel(opts.modelId);
   if (provider === "mock") return mockChat(opts.messages, opts.tools);
@@ -53,7 +55,8 @@ async function anthropicChat(model: string, key: string, o: { system: string; me
   };
 }
 
-async function openaiChat(provider: Provider, model: string, key: string, o: { system: string; messages: Msg[]; tools: Tool[]; maxTokens?: number }): Promise<ChatResult> {
+async function openaiChat(provider: Provider, model: string, key: string, o: { system: string; messages: Msg[]; tools: Tool[]; maxTokens?: number; effort?: "low" | "medium" | "high" }): Promise<ChatResult> {
+  const reasoning = provider === "openai" && /^(gpt-5|o\d)/.test(model) && o.effort ? { reasoning_effort: o.effort } : {};
   let url = provider === "openrouter" ? "https://openrouter.ai/api/v1/chat/completions" : "https://api.openai.com/v1/chat/completions";
   if (provider === "custom") {
     // The saved "key" for a custom endpoint is JSON: where to send requests, and the optional key.
@@ -66,7 +69,7 @@ async function openaiChat(provider: Provider, model: string, key: string, o: { s
     method: "POST",
     headers: { ...(key ? { authorization: `Bearer ${key}` } : {}), "content-type": "application/json" },
     body: JSON.stringify({
-      model, messages: msgs, max_completion_tokens: o.maxTokens ?? 8000,
+      model, messages: msgs, max_completion_tokens: o.maxTokens ?? 8000, ...reasoning,
       tools: toOpenAITools(o.tools),
     }),
   });
