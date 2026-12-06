@@ -207,6 +207,8 @@ export const tasks = pgTable("tasks", {
   /** Commit the latest build started from, and the change it produced: what an eval replays and grades against. */
   baseSha: text("base_sha"),
   lastDiff: text("last_diff"),
+  /** Files this task's agents have written or changed so far: what overlap warnings and teammates' agents see. */
+  touchedFiles: jsonb("touched_files").$type<string[]>().notNull().default([]),
   archived: boolean().notNull().default(false),
   /** Rough size the planner gives the change: S, M, L or XL. */
   size: text(),

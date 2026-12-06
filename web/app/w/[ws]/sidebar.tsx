@@ -90,6 +90,7 @@ export function Sidebar({ ws, user, role, weekTasks, inbox, support = 0, spaces,
           {item(`${base}/inbox`, "Inbox", I.inbox, inbox)}
           {group("Work")}
           {!lean && item(`${base}/support`, "Support", I.support, support)}
+          {item(`${base}/agents`, "Agents", I.automations)}
           {item(`${base}/tasks`, "Tasks", I.tasks)}
           {item(`${base}/plans`, "Plans", I.plans)}
           {item(`${base}/ask`, "Ask", I.ask)}

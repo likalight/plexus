@@ -3,7 +3,8 @@ import { and, desc, eq, inArray } from "drizzle-orm";
 import { db, t, notifyTask } from "@/db";
 import { HttpError, requireTaskAccess, route, atLeast } from "@/lib/authz";
 import { activeRun } from "@/lib/queries";
-import { createTask, queueRun } from "@/lib/tasks";
+import { createTask, personalModel, queueRun } from "@/lib/tasks";
+import { isCliModel } from "@/lib/engines";
 import { mustRequestPr, mergeGate } from "@/lib/rules";
 import { onTaskMerged } from "@/lib/support";
 import { fireEvent } from "@/lib/automations";
@@ -31,6 +32,7 @@ const Body = z.discriminatedUnion("action", [
   z.object({ action: z.literal("merge") }),
   z.object({ action: z.literal("revert") }),
   z.object({ action: z.literal("cancel_run") }),
+  z.object({ action: z.literal("handoff"), to: z.string().min(1).max(100) }),
   z.object({ action: z.literal("close") }),
   z.object({ action: z.literal("reopen") }),
   z.object({ action: z.literal("set"), priority: z.enum(["high", "medium", "low"]).optional(), title: z.string().min(1).max(200).optional(),
@@ -230,6 +232,22 @@ export const POST = route(async (req: Request, { params }: { params: Promise<{ i
     }
     case "reopen": await setTask(id, { status: "planning" }); break;
     case "archive": await setTask(id, { archived: b.archived }); await log(b.archived ? "task.archived" : "task.unarchived"); break;
+    case "handoff": {
+      // Pass the task, with its plan, messages and branch, to a teammate. Its next runs use their linked plan.
+      if (task.kind !== "change") throw new HttpError(400, "Only change tasks can be handed off");
+      if (task.createdBy !== user.id && !atLeast(role, "approver")) throw new HttpError(403, "Only the task's owner or an approver can hand it off");
+      const [m] = await db.select({ name: t.users.name, email: t.users.email }).from(t.members)
+        .innerJoin(t.users, eq(t.members.userId, t.users.id))
+        .where(and(eq(t.members.workspaceId, ws.id), eq(t.members.userId, b.to)));
+      if (!m) throw new HttpError(400, "That person isn't in this workspace");
+      const theirs = await personalModel(ws.id, b.to);
+      const model = theirs ?? (task.model && isCliModel(task.model) ? ws.defaultModel : task.model);
+      await setTask(id, { createdBy: b.to, model });
+      const who = m.name ?? m.email ?? "a teammate";
+      await say(id, `${actor} handed this task to ${who}.${theirs ? ` Its agents now run on ${who}'s linked plan.` : ""} The plan, chat, branch and preview carry over.`);
+      await log("task.handed_off", { to: b.to });
+      break;
+    }
     case "set": {
       const v: Partial<typeof t.tasks.$inferSelect> = {};
       if (b.priority) v.priority = b.priority;

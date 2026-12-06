@@ -1,4 +1,6 @@
 import { eventKey } from "@/lib/event";
+import { addTouched, othersOnFile, teammatesNote } from "@/lib/awareness";
+import { diffFiles } from "@/lib/support";
 import { and, asc, eq, isNull, gt, desc, sql } from "drizzle-orm";
 import { db, t, notifyTask } from "@/db";
 import { chat, splitModel, type Block, type Msg, type Tool } from "@/lib/llm";
@@ -128,6 +130,9 @@ async function step(run: Run, kind: string, summary: string, detail?: string, ok
   if (run.id.startsWith("eval:")) return; // eval replays leave no trace on the original task
   await db.insert(t.runSteps).values({ runId: run.id, taskId: run.taskId, kind, summary: summary.slice(0, 300), detail: detail?.slice(0, 20000), ok });
   await notifyTask(run.taskId, "step");
+  // Every file edit, whoever made it (our tools, Claude Code, Codex), counts toward what this task touches.
+  const m = kind === "edit" ? /^(?:Edited|Wrote) (.+)$/.exec(summary) : null;
+  if (m && m[1] !== "a file") await noteTouched(run, m[1].replace(/^.*\/(?:sandbox|work|repo)\//, "")).catch(() => {});
 }
 
 async function agentSay(task: Task, body: string) {
@@ -194,6 +199,22 @@ export function systemPrompt(kind: Run["kind"], ctx: Awaited<ReturnType<typeof c
   ].filter(Boolean).join("\n\n");
 }
 
+const warned = new Map<string, Set<string>>();
+/** Record a file this task changed, and flag it the first time it's one a teammate's task is also changing. */
+async function noteTouched(run: Run, path: string) {
+  if (run.id.startsWith("eval:")) return;
+  await addTouched(run.taskId, [path]).catch(() => {});
+  const seen = warned.get(run.id) ?? new Set<string>(); warned.set(run.id, seen);
+  if (seen.has(path)) return;
+  seen.add(path);
+  const [task] = await db.select().from(t.tasks).where(eq(t.tasks.id, run.taskId));
+  if (!task) return;
+  const others = await othersOnFile(task, path).catch(() => []);
+  if (!others.length) return;
+  const [ws] = await db.select({ p: t.workspaces.taskPrefix }).from(t.workspaces).where(eq(t.workspaces.id, task.workspaceId));
+  await step(run, "overlap", `Heads up: ${others.map((o) => `${ws?.p ?? "TASK"}-${o.number} (${o.owner})`).join(", ")} also ${others.length > 1 ? "change" : "changes"} ${path}`, undefined, false);
+}
+
 export async function runTool(name: string, input: Record<string, unknown>, box: string, run: Run): Promise<{ out: string; err?: boolean }> {
   const s = (k: string) => String(input[k] ?? "");
   try {
@@ -229,6 +250,11 @@ export async function runTool(name: string, input: Record<string, unknown>, box:
       case "run": {
         const r = await sbx.sh(box, s("cmd"), 120_000);
         await step(run, "run", `$ ${s("cmd").slice(0, 120)}`, r.out.slice(-6000), r.code === 0);
+        // Shell commands edit files too (scaffolders, sed, generators): pick up what changed.
+        if (run.kind === "build") {
+          const st = await sbx.sh(box, "git status --porcelain --untracked-files=all 2>/dev/null | head -200", 15_000).catch(() => ({ out: "" }));
+          for (const l of st.out.split("\n")) { const f = l.slice(3).trim().split(" -> ").pop(); if (f) await noteTouched(run, f); }
+        }
         return { out: `exit ${r.code}\n${r.out.slice(-12000)}`, err: r.code !== 0 };
       }
       case "publish_page": {
@@ -346,6 +372,10 @@ const fallbacks = new Map<string, string>();
 
 /** The tool-calling loop shared by plan, build and review runs. Falls back to the frontier model for routed runs. */
 async function loop(run: Run, task: Task, ctx: Awaited<ReturnType<typeof context>>, box: string, tools: Tool[], firstUser: string) {
+  // Planner and builder know what teammates' agents are doing, so parallel work doesn't collide.
+  if ((run.kind === "plan" || run.kind === "build") && task.kind === "change") {
+    firstUser += await teammatesNote(task, ctx.ws.taskPrefix).catch(() => "");
+  }
   try {
     return await loopOnce(run, task, ctx, box, tools, firstUser);
   } catch (e) {
@@ -610,6 +640,8 @@ export async function execute(run: Run) {
       const base = (await sbx.sh(box, `git merge-base HEAD ${ctx.repo.defaultBranch} 2>/dev/null || git rev-parse ${ctx.repo.defaultBranch}`, 15_000)).out.trim().split("\n").pop() ?? "";
       const d = await sbx.diff(box, ctx.repo.defaultBranch);
       await setTask(task.id, { baseSha: /^[0-9a-f]{40}$/.test(base) ? base : task.baseSha, lastDiff: d.slice(0, 200_000) || null });
+      // Coding agents (Claude Code, Codex) edit files themselves: the diff is the record of what this task touched.
+      await addTouched(task.id, diffFiles(d)).catch(() => {});
     }
     const flows = Array.isArray(out.input.flows) ? (out.input.flows as { title: string; mermaid: string; proof: string }[]).slice(0, 4) : [];
     if (flows.length) {

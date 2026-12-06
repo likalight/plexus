@@ -13,7 +13,7 @@ type Msg = S["messages"][number];
 type Run = S["runs"][number];
 
 const RUN_LABEL: Record<string, string> = { plan: "Planner", build: "Builder", review: "Reviewer", qa: "QA", setup: "Setup agent", verify: "Verifier", ask: "Agent" };
-const STEP_ICON: Record<string, string> = { read: "◇", edit: "✎", run: "›", test: "◉", note: "•", think: "…" };
+const STEP_ICON: Record<string, string> = { read: "◇", edit: "✎", run: "›", test: "◉", note: "•", think: "…", overlap: "⚠" };
 
 export function TaskView({ initial, me, embedded = false }: { initial: S; me: string; embedded?: boolean }) {
   const [s, setS] = useState<S>(initial);
@@ -65,10 +65,12 @@ export function TaskView({ initial, me, embedded = false }: { initial: S; me: st
         <ProjectPicker s={s} act={act} />
         <Priority p={s.task.priority} />
         <StatusPill status={s.task.status} />
+        {s.task.createdByName && s.task.kind === "change" && <span className="chip h-6" title="Whose task this is: its agents run on this person's linked plan, if they have one">{s.task.createdBy === me ? "Yours" : s.task.createdByName}</span>}
         <Presence viewers={s.viewers} me={me} />
         <TaskMenu s={s} act={act} active={!!active} me={me} />
       </header>
 
+      <Overlaps s={s} />
       {err && <div className="mx-4 md:mx-6 mt-2 rounded-lg border border-danger/40 bg-danger/10 text-danger text-[13px] px-3 py-2 flex justify-between gap-3"><span>{err}</span><button onClick={() => setErr("")}>×</button></div>}
 
       <div className="lg:hidden flex gap-1 px-3 py-2 border-b border-line">
@@ -99,6 +101,26 @@ export function TaskView({ initial, me, embedded = false }: { initial: S; me: st
           </div>
         </section>
       </div>
+    </div>
+  );
+}
+
+/** Teammates' tasks changing the same files: catch the collision now, not at merge. */
+function Overlaps({ s }: { s: S }) {
+  if (!s.overlaps?.length) return null;
+  return (
+    <div className="mx-4 md:mx-6 mt-2 rounded-lg border border-warn/40 bg-warn/10 text-[13px] px-3 py-2 space-y-1" role="status">
+      {s.overlaps.map((o) => (
+        <div key={o.taskId} className="flex flex-wrap items-baseline gap-x-2">
+          <span className="text-warn">⚠ Overlaps with</span>
+          <Link href={`/w/${s.workspace.slug}/t/${o.number}`} className="font-mono text-text underline underline-offset-2">{o.key}</Link>
+          <span className="text-muted truncate max-w-[24ch]">{o.title}</span>
+          <span className="text-muted">({o.owner})</span>
+          <span className="text-muted">· both change</span>
+          <span className="font-mono text-[12px] text-text">{o.files.slice(0, 4).join(", ")}{o.files.length > 4 ? ` +${o.files.length - 4}` : ""}</span>
+        </div>
+      ))}
+      <p className="text-[12px] text-muted">Each builds on its own branch, so nothing breaks now, but the second one to merge may conflict. Agree who goes first in the chat, or narrow one plan.</p>
     </div>
   );
 }
@@ -155,6 +177,13 @@ function TaskMenu({ s, act, active, me }: { s: S; act: (a: string, x?: Record<st
         <button onClick={() => copy("link", `${window.location.origin}${path}`)} className="w-full text-left px-2 py-1.5 rounded hover:bg-raised">{copied === "link" ? "Copied link" : "Copy link"}</button>
         <a href={path} target="_blank" rel="noreferrer" className="block px-2 py-1.5 rounded hover:bg-raised">Open in new tab</a>
         {active && <button onClick={() => act("cancel_run")} className="w-full text-left px-2 py-1.5 rounded hover:bg-raised">Stop agent</button>}
+        {s.task.kind === "change" && s.team.filter((m) => m.userId !== s.task.createdBy).length > 0 && <>
+          <div className="h-px bg-line my-1" />
+          <div className="px-2 pt-1 pb-0.5 label">Hand off to</div>
+          {s.team.filter((m) => m.userId !== s.task.createdBy).map((m) => (
+            <button key={m.userId} onClick={() => act("handoff", { to: m.userId })} className="w-full text-left px-2 py-1.5 rounded hover:bg-raised">{m.name}{m.userId === me ? " (me)" : ""}</button>
+          ))}
+        </>}
         <div className="h-px bg-line my-1" />
         <div className="px-2 pt-1 pb-0.5 label">Size</div>
         <div className="flex gap-1 px-2 pb-1">
@@ -468,7 +497,7 @@ function StepRow({ st }: { st: Step }) {
   return (
     <div className="text-[12px]">
       <button onClick={() => st.detail && setOpen((o) => !o)} className={`w-full text-left flex gap-2 ${st.detail ? "cursor-pointer" : "cursor-default"}`}>
-        <span className="w-3 text-center" style={{ color: st.ok ? "var(--faint)" : "var(--danger)" }}>{STEP_ICON[st.kind] ?? "•"}</span>
+        <span className="w-3 text-center" style={{ color: st.kind === "overlap" ? "var(--warn)" : st.ok ? "var(--faint)" : "var(--danger)" }}>{STEP_ICON[st.kind] ?? "•"}</span>
         <span className={`flex-1 ${st.kind === "think" ? "text-muted italic" : st.ok ? "text-text/90" : "text-danger"} ${st.kind === "run" ? "font-mono" : ""} break-words`}>{st.summary}</span>
       </button>
       {open && st.detail && <pre className="mt-1 ml-5 max-h-60 overflow-auto rounded bg-bg border border-line p-2 text-[11px] whitespace-pre-wrap scroll-thin">{st.detail}</pre>}

@@ -1,0 +1,1 @@
+ALTER TABLE "tasks" ADD COLUMN "touched_files" jsonb DEFAULT '[]'::jsonb NOT NULL;
