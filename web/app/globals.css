@@ -1,0 +1,105 @@
+@import "tailwindcss";
+
+/* Outfit, from the Plexus brand kit (brand/fonts, SIL OFL). */
+@font-face { font-family: Outfit; font-style: normal; font-display: swap; font-weight: 100 900;
+  src: url(./fonts/Outfit-LatinExt-Variable.woff2) format("woff2-variations");
+  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF; }
+@font-face { font-family: Outfit; font-style: normal; font-display: swap; font-weight: 100 900;
+  src: url(./fonts/Outfit-Latin-Variable.woff2) format("woff2-variations");
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+
+/* Plexus brand tokens (brand/tokens/plexus.css): mostly dark space, clear text, a little pale green. */
+:root {
+  --bg: #080a09;
+  --panel: #101310;
+  --raised: #161a16;
+  --line: rgba(225, 239, 217, 0.12);
+  --line-strong: rgba(225, 239, 217, 0.26);
+  --text: #eef1e9;
+  --muted: #969d94;
+  --faint: #7d847b;
+  --accent: #d5f5a3;
+  --accent-ink: #080a09;
+  --warn: #f5b84b;
+  --danger: #ff6b5e;
+  --ok: #8fd9b6;
+  --radius: 12px;
+  --radius-control: 6px;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Light theme (app only; the landing page stays dark). Pale green is unreadable on white, so the accent deepens. */
+:root[data-theme="light"] {
+  --bg: #f5f7f1;
+  --panel: #ffffff;
+  --raised: #eef1e9;
+  --line: rgba(8, 10, 9, 0.1);
+  --line-strong: rgba(8, 10, 9, 0.22);
+  --text: #080a09;
+  --muted: #5a6158;
+  --faint: #6a7168;
+  --accent: #3d6110;
+  --accent-ink: #ffffff;
+  --warn: #9a6200;
+  --danger: #c0352b;
+  --ok: #0f766e;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-panel: var(--panel);
+  --color-raised: var(--raised);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-text: var(--text);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-accent: var(--accent);
+  --color-accent-ink: var(--accent-ink);
+  --color-warn: var(--warn);
+  --color-danger: var(--danger);
+  --color-ok: var(--ok);
+  --font-sans: Outfit, ui-sans-serif, -apple-system, "Segoe UI", system-ui, sans-serif;
+  --font-display: Outfit, ui-sans-serif, sans-serif;
+  --default-transition-duration: 250ms;
+  --default-transition-timing-function: var(--ease-out);
+  --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+}
+
+html, body { background: var(--bg); color: var(--text); }
+body { font-family: var(--font-sans); font-size: 14px; }
+::selection { background: color-mix(in oklab, var(--accent) 35%, transparent); }
+
+@utility btn { @apply inline-flex items-center justify-center gap-1.5 rounded-[var(--radius-control)] px-3 h-8 text-[13px] font-medium transition-colors disabled:opacity-40 disabled:pointer-events-none whitespace-nowrap; }
+@utility btn-primary { @apply btn bg-accent text-accent-ink hover:brightness-110; }
+@utility btn-secondary { @apply btn bg-raised border border-line text-text hover:border-line-strong; }
+@utility btn-ghost { @apply btn text-muted hover:text-text hover:bg-raised; }
+@utility btn-danger { @apply btn bg-danger/15 text-danger border border-danger/30 hover:bg-danger/25; }
+@utility input { @apply w-full rounded-[var(--radius-control)] bg-bg border border-line px-3 h-9 text-[13px] text-text placeholder:text-faint outline-none focus:border-accent/60; }
+@utility textarea { @apply input h-auto py-2 leading-relaxed; }
+@utility card { @apply rounded-[var(--radius)] bg-panel border border-line; }
+@utility label { @apply text-[11px] uppercase tracking-[0.13em] text-faint font-medium; }
+@utility chip { @apply inline-flex items-center gap-1 rounded-md px-1.5 h-5 text-[11px] font-medium border border-line text-muted; }
+@utility kbd { @apply font-mono text-[11px] text-faint; }
+
+.prose-f h1, .prose-f h2, .prose-f h3 { font-weight: 600; margin: 1em 0 .4em; }
+.prose-f h2 { font-size: 15px; } .prose-f h3 { font-size: 14px; }
+.prose-f p { margin: .5em 0; line-height: 1.6; }
+.prose-f ul, .prose-f ol { margin: .4em 0 .4em 1.2em; } .prose-f ul { list-style: disc; } .prose-f ol { list-style: decimal; }
+.prose-f li { margin: .2em 0; line-height: 1.55; }
+.prose-f code { font-family: var(--font-mono); font-size: 12px; background: var(--raised); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
+.prose-f pre { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px; overflow: auto; font-size: 12px; }
+.prose-f pre code { border: 0; padding: 0; background: none; }
+.prose-f a { color: var(--accent); }
+
+.scroll-thin { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+@keyframes pulse-dot { 0%,100% { opacity: 1 } 50% { opacity: .35 } }
+.live-dot { animation: pulse-dot 1.4s ease-in-out infinite; }
+
+/* Landing page */
+.display { font-family: var(--font-display); font-weight: 400; letter-spacing: -0.055em; line-height: 1.07; }
+@keyframes plexus-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.plexus-in { animation: plexus-in .85s var(--ease-out) both; }
+@media (prefers-reduced-motion: reduce) { .plexus-in { animation: none; } }
+.landing a:focus-visible, .landing summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 6px; }
+:where(button, a, input, select, textarea, summary, [role="radio"]):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

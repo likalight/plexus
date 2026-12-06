@@ -1,0 +1,69 @@
+{
+  "brand": {
+    "name": "Plexus",
+    "wordmark": "plexus",
+    "company": "Retia Labs",
+    "url": "https://tryplexus.dev"
+  },
+  "color": {
+    "background": "#080a09",
+    "surface": "#101310",
+    "raised": "#161a16",
+    "ink": "#eef1e9",
+    "muted": "#969d94",
+    "accent": "#d5f5a3"
+  },
+  "border": {
+    "color": "rgba(225, 239, 217, 0.12)",
+    "width": 1
+  },
+  "type": {
+    "family": "Outfit",
+    "fallback": "system-ui, sans-serif",
+    "body": {
+      "size": 16,
+      "lineHeight": 1.55
+    },
+    "display": {
+      "weight": 400,
+      "trackingEm": -0.055,
+      "lineHeight": 1.07
+    },
+    "wordmark": {
+      "weight": 440,
+      "sourceSize": 26,
+      "sourceTrackingPx": -1.2
+    }
+  },
+  "spacing": [
+    4,
+    8,
+    12,
+    16,
+    24,
+    32,
+    48,
+    64,
+    96,
+    128,
+    160
+  ],
+  "radius": {
+    "control": 6,
+    "panel": 12
+  },
+  "motion": {
+    "interactionMs": 250,
+    "revealMs": 850,
+    "heroMs": 1000,
+    "staggerMs": 120,
+    "reducedMotion": "disable nonessential motion"
+  },
+  "layout": {
+    "maxContentWidth": 1248,
+    "desktopGutter": 56,
+    "mobileGutter": 20,
+    "sectionPaddingDesktop": 160
+  },
+  "provenance": "Core colors/type/desktop layout/motion match the website. Spacing scale and application rules extend it for new materials."
+}

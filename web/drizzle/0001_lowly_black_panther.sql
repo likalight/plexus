@@ -1,0 +1,2 @@
+ALTER TABLE "repos" ALTER COLUMN "dev_command" SET DEFAULT 'npm run dev -- --port $PORT --hostname 0.0.0.0';--> statement-breakpoint
+ALTER TABLE "workspaces" ALTER COLUMN "default_model" SET DEFAULT 'anthropic:claude-sonnet-5-5';

@@ -1,0 +1,314 @@
+{
+  "version": "1.0",
+  "date": "2026-09-06",
+  "assets": [
+    {
+      "name": "plexus-lockup-primary",
+      "svg": "svg/plexus-lockup-primary.svg",
+      "png": "png/plexus-lockup-primary.png",
+      "width": 2048,
+      "viewBox": [
+        130.30841379310345,
+        48
+      ]
+    },
+    {
+      "name": "plexus-wordmark-primary",
+      "svg": "svg/plexus-wordmark-primary.svg",
+      "png": "png/plexus-wordmark-primary.png",
+      "width": 2048,
+      "viewBox": [
+        89.4808275862069,
+        48
+      ]
+    },
+    {
+      "name": "plexus-lockup-dark",
+      "svg": "svg/plexus-lockup-dark.svg",
+      "png": "png/plexus-lockup-dark.png",
+      "width": 2048,
+      "viewBox": [
+        130.30841379310345,
+        48
+      ]
+    },
+    {
+      "name": "plexus-wordmark-dark",
+      "svg": "svg/plexus-wordmark-dark.svg",
+      "png": "png/plexus-wordmark-dark.png",
+      "width": 2048,
+      "viewBox": [
+        89.4808275862069,
+        48
+      ]
+    },
+    {
+      "name": "plexus-lockup-white",
+      "svg": "svg/plexus-lockup-white.svg",
+      "png": "png/plexus-lockup-white.png",
+      "width": 2048,
+      "viewBox": [
+        130.30841379310345,
+        48
+      ]
+    },
+    {
+      "name": "plexus-wordmark-white",
+      "svg": "svg/plexus-wordmark-white.svg",
+      "png": "png/plexus-wordmark-white.png",
+      "width": 2048,
+      "viewBox": [
+        89.4808275862069,
+        48
+      ]
+    },
+    {
+      "name": "plexus-lockup-black",
+      "svg": "svg/plexus-lockup-black.svg",
+      "png": "png/plexus-lockup-black.png",
+      "width": 2048,
+      "viewBox": [
+        130.30841379310345,
+        48
+      ]
+    },
+    {
+      "name": "plexus-wordmark-black",
+      "svg": "svg/plexus-wordmark-black.svg",
+      "png": "png/plexus-wordmark-black.png",
+      "width": 2048,
+      "viewBox": [
+        89.4808275862069,
+        48
+      ]
+    },
+    {
+      "name": "plexus-lockup-lime",
+      "svg": "svg/plexus-lockup-lime.svg",
+      "png": "png/plexus-lockup-lime.png",
+      "width": 2048,
+      "viewBox": [
+        130.30841379310345,
+        48
+      ]
+    },
+    {
+      "name": "plexus-wordmark-lime",
+      "svg": "svg/plexus-wordmark-lime.svg",
+      "png": "png/plexus-wordmark-lime.png",
+      "width": 2048,
+      "viewBox": [
+        89.4808275862069,
+        48
+      ]
+    },
+    {
+      "name": "plexus-symbol-lime",
+      "svg": "svg/plexus-symbol-lime.svg",
+      "png": "png/plexus-symbol-lime.png",
+      "width": 1024,
+      "viewBox": [
+        48,
+        48
+      ]
+    },
+    {
+      "name": "plexus-symbol-dark",
+      "svg": "svg/plexus-symbol-dark.svg",
+      "png": "png/plexus-symbol-dark.png",
+      "width": 1024,
+      "viewBox": [
+        48,
+        48
+      ]
+    },
+    {
+      "name": "plexus-symbol-white",
+      "svg": "svg/plexus-symbol-white.svg",
+      "png": "png/plexus-symbol-white.png",
+      "width": 1024,
+      "viewBox": [
+        48,
+        48
+      ]
+    },
+    {
+      "name": "plexus-symbol-black",
+      "svg": "svg/plexus-symbol-black.svg",
+      "png": "png/plexus-symbol-black.png",
+      "width": 1024,
+      "viewBox": [
+        48,
+        48
+      ]
+    },
+    {
+      "name": "plexus-stacked-primary",
+      "svg": "svg/plexus-stacked-primary.svg",
+      "png": "png/plexus-stacked-primary.png",
+      "width": 1600,
+      "viewBox": [
+        105.4808275862069,
+        112
+      ]
+    },
+    {
+      "name": "plexus-stacked-dark",
+      "svg": "svg/plexus-stacked-dark.svg",
+      "png": "png/plexus-stacked-dark.png",
+      "width": 1600,
+      "viewBox": [
+        105.4808275862069,
+        112
+      ]
+    },
+    {
+      "name": "plexus-stacked-white",
+      "svg": "svg/plexus-stacked-white.svg",
+      "png": "png/plexus-stacked-white.png",
+      "width": 1600,
+      "viewBox": [
+        105.4808275862069,
+        112
+      ]
+    },
+    {
+      "name": "plexus-endorsed-primary",
+      "svg": "svg/plexus-endorsed-primary.svg",
+      "png": "png/plexus-endorsed-primary.png",
+      "width": 2048,
+      "viewBox": [
+        232.7704827586207,
+        48
+      ]
+    },
+    {
+      "name": "plexus-endorsed-dark",
+      "svg": "svg/plexus-endorsed-dark.svg",
+      "png": "png/plexus-endorsed-dark.png",
+      "width": 2048,
+      "viewBox": [
+        232.7704827586207,
+        48
+      ]
+    },
+    {
+      "name": "plexus-app-icon-32",
+      "svg": "svg/plexus-app-icon.svg",
+      "png": "png/plexus-app-icon-32.png",
+      "width": 32,
+      "viewBox": [
+        64,
+        64
+      ]
+    },
+    {
+      "name": "plexus-app-icon-64",
+      "svg": "svg/plexus-app-icon.svg",
+      "png": "png/plexus-app-icon-64.png",
+      "width": 64,
+      "viewBox": [
+        64,
+        64
+      ]
+    },
+    {
+      "name": "plexus-app-icon-128",
+      "svg": "svg/plexus-app-icon.svg",
+      "png": "png/plexus-app-icon-128.png",
+      "width": 128,
+      "viewBox": [
+        64,
+        64
+      ]
+    },
+    {
+      "name": "plexus-app-icon-256",
+      "svg": "svg/plexus-app-icon.svg",
+      "png": "png/plexus-app-icon-256.png",
+      "width": 256,
+      "viewBox": [
+        64,
+        64
+      ]
+    },
+    {
+      "name": "plexus-app-icon-512",
+      "svg": "svg/plexus-app-icon.svg",
+      "png": "png/plexus-app-icon-512.png",
+      "width": 512,
+      "viewBox": [
+        64,
+        64
+      ]
+    },
+    {
+      "name": "plexus-app-icon-1024",
+      "svg": "svg/plexus-app-icon.svg",
+      "png": "png/plexus-app-icon-1024.png",
+      "width": 1024,
+      "viewBox": [
+        64,
+        64
+      ]
+    },
+    {
+      "name": "plexus-avatar-dark",
+      "svg": "svg/plexus-avatar-dark.svg",
+      "png": "png/plexus-avatar-dark.png",
+      "width": 1024,
+      "viewBox": [
+        1024,
+        1024
+      ]
+    },
+    {
+      "name": "plexus-avatar-light",
+      "svg": "svg/plexus-avatar-light.svg",
+      "png": "png/plexus-avatar-light.png",
+      "width": 1024,
+      "viewBox": [
+        1024,
+        1024
+      ]
+    },
+    {
+      "name": "plexus-social-landscape",
+      "svg": "templates/plexus-social-landscape.svg",
+      "png": "templates/plexus-social-landscape.png",
+      "width": 1200,
+      "viewBox": [
+        1200,
+        630
+      ]
+    },
+    {
+      "name": "plexus-social-square",
+      "svg": "templates/plexus-social-square.svg",
+      "png": "templates/plexus-social-square.png",
+      "width": 1080,
+      "viewBox": [
+        1080,
+        1080
+      ]
+    }
+  ],
+  "logo": {
+    "weight": 440,
+    "symbolViewBox": [
+      0,
+      0,
+      32,
+      32
+    ],
+    "strokeWidths": [
+      1.6,
+      1.3
+    ],
+    "lockupViewBox": [
+      130.30841379310345,
+      48
+    ]
+  },
+  "fontLicense": "fonts/OFL.txt"
+}
