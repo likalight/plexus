@@ -19,7 +19,7 @@
     "@octokit/rest": "^22.0.1",
     "@sparticuz/chromium": "^140.0.0",
     "@vercel/blob": "^2.8.2",
-    "@vercel/sandbox": "^3.9.1",
+    "@vercel/sandbox": "^5.1.0",
     "drizzle-orm": "^0.45.4",
     "gifenc": "^1.0.3",
     "jpeg-js": "^0.4.4",
