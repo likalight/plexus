@@ -22,3 +22,18 @@ export function agentName(taskId: string, role: string) {
   for (const c of taskId) h = (h * 31 + c.charCodeAt(0)) >>> 0;
   return NAMES[(h + Math.max(0, roleIdx) * 7) % NAMES.length];
 }
+
+/** Names for a task's Hive agents: distinct from each other and from the task's planner, builder, reviewer and QA. */
+export function hiveNames(taskId: string, n: number) {
+  const taken = new Set(["plan", "build", "review", "qa"].map((r) => agentName(taskId, r)));
+  let h = 0;
+  for (const c of taskId) h = (h * 17 + c.charCodeAt(0)) >>> 0;
+  const out: string[] = [];
+  for (let i = 0; out.length < n && i < NAMES.length * 2; i++) {
+    const name = NAMES[(h + i * 3) % NAMES.length];
+    if (!taken.has(name) && !out.includes(name)) out.push(name);
+  }
+  return out;
+}
+
+export const HIVE_MAX = 4;

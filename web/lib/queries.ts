@@ -56,6 +56,8 @@ export async function taskState(taskId: string, viewer: { userId: string; role: 
     overlaps: (await overlapsFor(taskId).catch(() => [])).map((o) => ({ ...o, key: `${ws.taskPrefix}-${o.number}` })),
     /** Agents waiting on the team (Request and Allow modes). */
     approvals: await pendingApprovals(taskId),
+    /** The Hive chat: what this task's agents say to each other. */
+    hiveChat: (await db.select().from(t.hiveMessages).where(eq(t.hiveMessages.taskId, taskId)).orderBy(desc(t.hiveMessages.createdAt)).limit(100)).reverse(),
   };
 }
 export type TaskState = NonNullable<Awaited<ReturnType<typeof taskState>>>;

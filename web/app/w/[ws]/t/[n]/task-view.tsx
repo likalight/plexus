@@ -88,7 +88,7 @@ export function TaskView({ initial, me, embedded = false }: { initial: S; me: st
         </div>
         <section className={`${pane === "details" ? "flex" : "hidden"} lg:flex min-h-0 min-w-0 flex-col lg:border-l border-line`}>
           <nav className="flex items-center gap-1 px-3 h-11 border-b border-line overflow-x-auto">
-            {(isSetup ? [["env", "Environment"], ["preview", "Preview"], ["shots", "Proof"]] : [["plan", "Plan"], ["preview", "Preview"], ["review", "Review"], ["shots", "Proof"]]).map(([id, label]) => (
+            {(isSetup ? [["env", "Environment"], ["preview", "Preview"], ["shots", "Proof"]] : [["plan", "Plan"], ["preview", "Preview"], ["review", "Review"], ["shots", "Proof"], ["hive", s.task.hive?.on ? "Hive · on" : "Hive"]]).map(([id, label]) => (
               <button key={id} onClick={() => setTab(id)} className={`h-7 px-2.5 rounded-md text-[13px] ${tab === id ? "bg-raised text-text" : "text-muted hover:text-text"}`}>{label}</button>
             ))}
             <span className="flex-1" />
@@ -100,6 +100,7 @@ export function TaskView({ initial, me, embedded = false }: { initial: S; me: st
             {tab === "review" && <ReviewTab s={s} act={act} active={!!active} />}
             {tab === "shots" && <Proof s={s} />}
             {tab === "env" && <EnvTab s={s} act={act} />}
+            {tab === "hive" && <HiveTab key={JSON.stringify(s.task.hive ?? null)} s={s} act={act} />}
           </div>
         </section>
       </div>
@@ -483,7 +484,7 @@ function RunBlock({ r, steps, taskId }: { r: Run; steps: Step[]; taskId: string 
     <div className="rounded-lg border border-line bg-panel">
       <button onClick={() => setOpen((o) => !o)} className="w-full flex items-center gap-2 px-3 h-9 text-[13px]">
         <span className={`h-2 w-2 rounded-full ${live ? "live-dot" : ""}`} style={{ background: color }} />
-        <span className="font-medium">{agentName(taskId, r.kind)}</span><span className="text-muted">{" · "}{RUN_LABEL[r.kind] ?? r.kind}</span>
+        <span className="font-medium">{r.lane ?? agentName(taskId, r.kind)}</span><span className="text-muted">{" · "}{r.lane ? "Hive" : RUN_LABEL[r.kind] ?? r.kind}</span>
         <span suppressHydrationWarning className="text-faint text-[12px]">{r.status === "queued" ? "queued" : live ? "working" : r.status} · {dur > 59 ? `${Math.floor(dur / 60)}m ${dur % 60}s` : `${dur}s`} · {steps.length} steps</span>
         <span className="flex-1" /><span className="text-faint text-[11px] font-mono truncate max-w-28">{r.model.split(":").pop()}</span>
       </button>
@@ -610,6 +611,94 @@ function Approvals({ s, onDone }: { s: S; onDone: () => void }) {
           </div>
         </div>
       ))}
+    </div>
+  );
+}
+
+/** Hive: several named agents build this task side by side toward a shared goal, and talk to each other. */
+function HiveTab({ s, act }: { s: S; act: (a: string, x?: Record<string, unknown>) => void }) {
+  const h = s.task.hive;
+  const [on, setOn] = useState(!!h?.on);
+  const [cap, setCap] = useState(h?.cap ?? 3);
+  const [goal, setGoal] = useState(h?.goal ?? "");
+  const [criteria, setCriteria] = useState((h?.criteria ?? []).map((c) => c.text).join("\n"));
+  const dirty = on !== !!h?.on || cap !== (h?.cap ?? 3) || goal !== (h?.goal ?? "") || criteria !== (h?.criteria ?? []).map((c) => c.text).join("\n");
+  const save = () => act("hive", { on, cap, goal, criteria: criteria.split("\n").map((x) => x.trim()).filter(Boolean) });
+  const lanes = s.runs.filter((r) => r.lane);
+  const round = lanes.length ? Math.max(...lanes.map((r) => +new Date(r.createdAt))) : 0;
+  const current = lanes.filter((r) => +new Date(r.createdAt) > round - 5_000);
+  const met = (h?.criteria ?? []).filter((c) => c.met).length;
+  return (
+    <div className="p-4 md:p-6 space-y-4 max-w-3xl">
+      <div className="card p-4 space-y-3">
+        <div className="flex items-center gap-3">
+          <div className="flex-1"><div className="font-medium">Hive</div><p className="text-[12.5px] text-muted">On the next build, a lead agent splits the plan and several named agents build their parts side by side, messaging each other as they go.</p></div>
+          <div className="flex gap-1 rounded-[var(--radius-control)] border border-line p-0.5" role="radiogroup" aria-label="Hive">
+            {[false, true].map((v) => <button key={String(v)} role="radio" aria-checked={on === v} onClick={() => setOn(v)} className={`h-7 px-3 rounded text-[12px] ${on === v ? "bg-raised text-text" : "text-muted"}`}>{v ? "On" : "Off"}</button>)}
+          </div>
+        </div>
+        {on && <>
+          <div className="flex items-center gap-3">
+            <span className="text-[13px] flex-1">Agent cap</span>
+            <div className="flex items-center gap-1 rounded-[var(--radius-control)] border border-line">
+              <button onClick={() => setCap(Math.max(2, cap - 1))} className="h-7 w-7 text-muted hover:text-text" aria-label="Fewer agents">−</button>
+              <span className="w-6 text-center font-mono text-[13px]">{cap}</span>
+              <button onClick={() => setCap(Math.min(4, cap + 1))} className="h-7 w-7 text-muted hover:text-text" aria-label="More agents">+</button>
+            </div>
+          </div>
+          <label className="block"><span className="label">Shared goal (optional)</span>
+            <input value={goal} onChange={(e) => setGoal(e.target.value)} placeholder="e.g. Customers can export exactly what they filtered" className="input mt-1" /></label>
+          <label className="block"><span className="label">Acceptance criteria, one per line</span>
+            <textarea value={criteria} onChange={(e) => setCriteria(e.target.value)} rows={3} placeholder={"The export button is visible on the invoices page\nOnly filtered rows are exported"} className="textarea mt-1" /></label>
+        </>}
+        {dirty && <button onClick={save} className="btn-primary">Save Hive settings</button>}
+      </div>
+
+      {(h?.criteria.length ?? 0) > 0 && (
+        <div className="card p-4">
+          <div className="flex items-center gap-2"><span className="label flex-1">Shared goal{h?.goal ? `: ${h.goal}` : ""}</span><span className="text-[12px] text-muted">{met} of {h!.criteria.length} met</span></div>
+          <div className="mt-2 h-1.5 rounded-full bg-raised overflow-hidden"><div className="h-full bg-accent transition-all" style={{ width: `${(met / h!.criteria.length) * 100}%` }} /></div>
+          <ul className="mt-3 space-y-1.5 text-[13px]">
+            {h!.criteria.map((c, i) => (
+              <li key={i} className="flex gap-2"><span className={c.met ? "text-ok" : c.met === false ? "text-danger" : "text-faint"}>{c.met ? "✓" : c.met === false ? "✕" : "○"}</span>
+                <span className="flex-1">{c.text}{c.evidence && <span className="block text-[12px] text-muted">{c.evidence}</span>}</span></li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {current.length > 0 && (
+        <div className="card p-4">
+          <div className="label mb-2">Agents</div>
+          <div className="grid sm:grid-cols-2 gap-2">
+            {current.map((r) => {
+              const live = r.status === "running" || r.status === "queued";
+              const last = [...s.steps].reverse().find((x) => x.runId === r.id);
+              return (
+                <div key={r.id} className={`rounded-[var(--radius-control)] border p-2.5 ${live ? "border-accent/50 bg-accent/5" : "border-line"}`}>
+                  <div className="flex items-center gap-1.5 text-[13px]"><span className={`h-1.5 w-1.5 rounded-full ${live ? "bg-accent live-dot" : r.status === "failed" ? "bg-danger" : "bg-ok"}`} />
+                    <span className="font-medium">{r.lane}</span><span className="ml-auto text-[11px] text-faint">{r.status === "queued" ? "Queued" : live ? "Working" : r.status === "done" ? "Done" : r.status}</span></div>
+                  <div className="mt-1 text-[12px] text-muted line-clamp-2">{(r.brief ?? "").split("\n")[0]}</div>
+                  {last && <div className="mt-1 text-[11.5px] text-faint truncate">{last.summary}</div>}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      <div className="card p-4">
+        <div className="label mb-2">Hive chat</div>
+        {s.hiveChat.length ? (
+          <ul className="space-y-2 text-[13px]">
+            {s.hiveChat.map((m) => (
+              <li key={m.id}><span className="font-medium">{m.fromName}</span><span className="text-faint"> → {m.toName ?? "everyone"}</span>
+                <span className="text-faint text-[11px] ml-2" suppressHydrationWarning>{ago(m.createdAt)}</span>
+                <div className="text-muted">{m.body}</div></li>
+            ))}
+          </ul>
+        ) : <p className="text-[12.5px] text-muted">When the Hive is building, its agents talk here. Anything you say in the session reaches them too.</p>}
+      </div>
     </div>
   );
 }

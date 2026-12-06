@@ -30,7 +30,9 @@ export async function claim(): Promise<Run | null> {
       where status = 'queued' and id = (
         select r.id from agent_runs r
         where r.status = 'queued'
-          and not exists (select 1 from agent_runs x where x.task_id = r.task_id and x.status = 'running')
+          and not exists (select 1 from agent_runs x where x.task_id = r.task_id and x.status = 'running'
+            -- Hive agents (lanes) on one task build side by side; anything else waits its turn.
+            and not (x.lane is not null and r.lane is not null))
         order by r.created_at limit 1
       ) returning id`));
     await c.query("commit");

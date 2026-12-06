@@ -7,6 +7,8 @@ export type PlanQuestion = { id: string; tag?: string; area?: Area; title: strin
 export type Answer = { value: string; letter?: string; by: string; byName: string; at: string };
 export type Severity = "critical" | "high" | "medium" | "low";
 export type Finding = { severity: Severity; title: string; detail?: string; file?: string };
+/** Hive: several named agents build one task together toward a shared goal. */
+export type Hive = { on: boolean; cap: number; goal: string; criteria: { text: string; met: boolean | null; evidence?: string }[] };
 export type CliState = { seg: number; offset: number; sessionId?: string | null; result?: string | null; pid?: boolean; answered?: string[] };
 export type Rules = {
   /** Lock Merge for these roles until the review agent passes on the latest build. */
@@ -213,6 +215,7 @@ export const tasks = pgTable("tasks", {
   agentMode: text("agent_mode").notNull().default("full"),
   /** How hard the agents think: low | medium | high. */
   effort: text().notNull().default("medium"),
+  hive: jsonb().$type<Hive | null>(),
   archived: boolean().notNull().default(false),
   /** Rough size the planner gives the change: S, M, L or XL. */
   size: text(),
@@ -271,8 +274,21 @@ export const agentRuns = pgTable("agent_runs", {
   requestedModel: text("requested_model"),
   /** Progress of a run that outlives one runner call, e.g. a coding agent running in the sandbox. */
   state: jsonb().$type<CliState | null>(),
+  /** A Hive agent's name and its share of the work. Lane runs on one task may run at the same time. */
+  lane: text(),
+  brief: text(),
   createdAt: created(),
 }, (t) => [index().on(t.status, t.createdAt), index().on(t.taskId)]);
+
+/** What Hive agents say to each other (and to everyone, when toName is null). */
+export const hiveMessages = pgTable("hive_messages", {
+  id: uuid().primaryKey().defaultRandom(),
+  taskId: uuid().notNull().references(() => tasks.id, { onDelete: "cascade" }),
+  fromName: text("from_name").notNull(),
+  toName: text("to_name"),
+  body: text().notNull(),
+  createdAt: created(),
+}, (t) => [index().on(t.taskId, t.createdAt)]);
 
 /** Each person's own AI subscription, used for the runs they start (takes precedence over workspace keys). */
 export const userCredentials = pgTable("user_credentials", {

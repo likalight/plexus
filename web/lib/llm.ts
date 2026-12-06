@@ -203,12 +203,16 @@ function mockChat(messages: Msg[], tools: Tool[]): ChatResult {
     });
   }
   if (names.includes("submit_review")) {
-    return call("submit_review", { score: 80, notes: "Offline demo review: small, isolated change. Check the preview before merging.", findings: [
+    const critBlock = ((first?.text ?? "").split("report it in criteria:\n")[1] ?? "").split("\n\nDiff to review")[0];
+    const crit = [...critBlock.matchAll(/^(\d+)\. /gm)].map((m) => ({ index: Number(m[1]), met: true, evidence: "Offline demo: the diff touches the files this needs." }));
+    return call("submit_review", { score: 80, notes: "Offline demo review: small, isolated change. Check the preview before merging.", ...(crit.length ? { criteria: crit } : {}), findings: [
       { severity: "medium", title: "No test covers the new behaviour", detail: "Add a test that exercises the change.", file: "README.md" },
       { severity: "low", title: "Marker comment left in README", file: "README.md" },
     ] });
   }
   if (turns === 0) return call("run", { cmd: `printf '\\n\\n<!-- Plexus demo change: ${ask.replace(/'/g, "")} -->\\n' >> README.md && git status --short` });
+  // In a Hive, the demo agent tells the others what it touched before finishing.
+  if (turns === 1 && names.includes("hive_message")) return call("hive_message", { body: "I appended my marker to README.md. It's free for whoever needs it next." });
   return call("finish", { summary: `Demo build: appended a marker comment to README.md for "${ask}".`, flows: [{
     title: "Request to README change",
     mermaid: "flowchart TD\n  A[Teammate asks for a change] --> B[Builder reads README.md]\n  B --> C[Append marker comment]:::added\n  C --> D[Preview serves the page]",

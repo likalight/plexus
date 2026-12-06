@@ -6,6 +6,7 @@ import { activeRun } from "@/lib/queries";
 import { createTask, personalModel, queueRun } from "@/lib/tasks";
 import { isCliModel } from "@/lib/engines";
 import { MODE_INFO, decide } from "@/lib/approvals";
+import { normalizeHive } from "@/lib/hive";
 import { mustRequestPr, mergeGate } from "@/lib/rules";
 import { onTaskMerged } from "@/lib/support";
 import { fireEvent } from "@/lib/automations";
@@ -42,6 +43,7 @@ const Body = z.discriminatedUnion("action", [
     agentMode: z.enum(["plan", "request", "allow", "full"]).optional(), effort: z.enum(["low", "medium", "high"]).optional(),
     model: z.string().min(3).max(200).regex(/^[\w.-]+:[\w./:-]+$/).optional() }),
   z.object({ action: z.literal("approval"), approvalId: z.string().uuid(), approve: z.boolean() }),
+  z.object({ action: z.literal("hive"), on: z.boolean(), cap: z.number().int().min(2).max(4), goal: z.string().max(2000), criteria: z.array(z.string().max(300)).max(10) }),
   z.object({ action: z.literal("create_project"), name: z.string().trim().min(1).max(60), color: z.string().regex(/^#[0-9a-f]{6}$/i).optional() }),
   z.object({ action: z.literal("delete") }),
 ]);
@@ -250,6 +252,17 @@ export const POST = route(async (req: Request, { params }: { params: Promise<{ i
       const who = m.name ?? m.email ?? "a teammate";
       await say(id, `${actor} handed this task to ${who}.${theirs ? ` Its agents now run on ${who}'s linked plan.` : ""} The plan, chat, branch and preview carry over.`);
       await log("task.handed_off", { to: b.to });
+      break;
+    }
+    case "hive": {
+      // Hive settings apply from the next build: several named agents split the work and build side by side.
+      if (task.kind !== "change") throw new HttpError(400, "Hive works on change tasks");
+      const prev = task.hive?.criteria ?? [];
+      const hive = normalizeHive({ on: b.on, cap: b.cap, goal: b.goal.trim(),
+        criteria: b.criteria.map((x) => x.trim()).filter(Boolean).map((text) => prev.find((p) => p.text === text) ?? { text, met: null }) });
+      await setTask(id, { hive });
+      await say(id, hive.on ? `${actor} turned on Hive: up to ${hive.cap} agents${hive.goal ? `, shared goal "${hive.goal}"` : ""}${hive.criteria.length ? ` with ${hive.criteria.length} acceptance criteria` : ""}.` : `${actor} turned Hive off.`);
+      await log("hive.updated", { on: hive.on, cap: hive.cap });
       break;
     }
     case "approval": {

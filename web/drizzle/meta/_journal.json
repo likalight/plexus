@@ -148,6 +148,13 @@
       "when": 1796524361267,
       "tag": "0020_agent_modes_approvals",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796525285479,
+      "tag": "0021_hive",
+      "breakpoints": true
     }
   ]
 }

@@ -1,8 +1,10 @@
 import { eventKey } from "@/lib/event";
 import { addTouched, othersOnFile, teammatesNote } from "@/lib/awareness";
+import { HIVE_TOOL, hiveInbox, hiveOn, lastLane, postHive, splitWork } from "@/lib/hive";
+import { agentName, hiveNames } from "@/lib/agent-meta";
 import { APPROVAL_TIMEOUT_MS, asEffort, asMode, needsApproval, requestApproval, waitForDecision } from "@/lib/approvals";
 import { diffFiles } from "@/lib/support";
-import { and, asc, eq, isNull, gt, desc, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, isNotNull, gt, desc, sql } from "drizzle-orm";
 import { db, t, notifyTask } from "@/db";
 import { chat, splitModel, type Block, type Msg, type Tool } from "@/lib/llm";
 import { decrypt, decryptJson } from "@/lib/crypto";
@@ -92,6 +94,9 @@ const REVIEW_TOOL = tool("submit_review", "Submit the review with one entry per 
     title: { type: "string" }, detail: { type: "string" }, file: { type: "string" },
   }, required: ["severity", "title"] } },
   notes: { type: "string", description: "Short markdown summary for the team." },
+  criteria: { type: "array", description: "Only when the task has a shared goal with acceptance criteria: one verdict per criterion, by its number.", items: { type: "object", properties: {
+    index: { type: "integer", description: "The criterion's number, from 1." }, met: { type: "boolean" }, evidence: { type: "string", description: "What in the diff or tests shows it." },
+  }, required: ["index", "met"] } },
 }, ["score", "findings"]);
 
 const ANSWER_TOOL = tool("answer", "Answer the teammate's question about this codebase.", {
@@ -278,6 +283,13 @@ export async function runTool(name: string, input: Record<string, unknown>, box:
         }
         return { out: `exit ${r.code}\n${r.out.slice(-12000)}`, err: r.code !== 0 };
       }
+      case "hive_message": {
+        if (!run.lane) return { out: "You're not in a Hive.", err: true };
+        const to = s("to").trim() || null;
+        await postHive(run.taskId, run.lane, s("body"), to);
+        await step(run, "note", `Messaged ${to ?? "the Hive"}: ${s("body").slice(0, 120)}`);
+        return { out: "sent" };
+      }
       case "publish_page": {
         const page = await savePage({ taskId: run.taskId, runId: run.id, title: s("title"), html: s("html") });
         await step(run, "note", `Published a page: ${page.label}`);
@@ -294,6 +306,10 @@ export async function runTool(name: string, input: Record<string, unknown>, box:
 
 /** Pull teammates' messages sent since the run started, so they steer the run live. */
 async function steering(run: Run): Promise<string[]> {
+  const hive = await hiveInbox(run).catch(() => []);
+  return [...hive.map((h) => `(Hive) ${h}`), ...await teamSteering(run)];
+}
+async function teamSteering(run: Run): Promise<string[]> {
   const rows = await db.select().from(t.messages).where(and(
     eq(t.messages.taskId, run.taskId), eq(t.messages.author, "user"),
     isNull(t.messages.consumedByRun), gt(t.messages.createdAt, run.startedAt!),
@@ -657,8 +673,44 @@ export async function execute(run: Run) {
     const [plan] = await db.select().from(t.plans).where(eq(t.plans.taskId, task.id)).orderBy(desc(t.plans.version)).limit(1);
     const variant = plan?.chosenVariant != null ? plan.variants[plan.chosenVariant] : null;
     const planOnly = asMode(task.agentMode) === "plan";
-    const out = await loop(run, task, ctx, box, planOnly ? [...READ_TOOLS, FINISH_TOOL, PAGE_TOOL] : [...READ_TOOLS, ...WRITE_TOOLS, PAGE_TOOL],
-      `${planOnly ? "PLAN MODE: the team has not allowed edits. Do not change any file or run commands. Read the code and describe, file by file, exactly what you would change, then call finish with that as the summary.\n\n" : ""}${ask}\n\nApproved plan:\n${plan?.bodyMd ?? "(no plan; infer from the request)"}${variant ? `\n\nChosen option: ${variant.title} — ${variant.summary}` : ""}${imagesNote}`);
+    const planText = `Approved plan:\n${plan?.bodyMd ?? "(no plan; infer from the request)"}${variant ? `\n\nChosen option: ${variant.title} — ${variant.summary}` : ""}`;
+    const hive = task.hive;
+
+    // Hive lead: split the work between named agents that build side by side, then step back.
+    if (hive && hiveOn(hive) && !run.lane && !planOnly) {
+      const lead = agentName(task.id, "build");
+      const parts = await splitWork({ modelId: run.model, apiKey: await apiKey(task.workspaceId, run.model).catch(() => null), cap: hive.cap,
+        request: ask, planMd: `${plan?.bodyMd ?? ""}${variant ? `\nChosen option: ${variant.title}: ${variant.summary}` : ""}`, goal: hive.goal });
+      const names = hiveNames(task.id, parts.length);
+      await db.delete(t.artifacts).where(and(eq(t.artifacts.taskId, task.id), eq(t.artifacts.kind, "flow")));
+      await setTask(task.id, { hive: { ...hive, criteria: hive.criteria.map((c) => ({ text: c.text, met: null })) } });
+      await postHive(task.id, lead, `Splitting this into ${parts.length} parts: ${parts.map((p, i) => `${names[i]} takes "${p.title}"`).join("; ")}.${hive.goal ? ` Shared goal: ${hive.goal}` : ""}`);
+      await db.insert(t.agentRuns).values(parts.map((p, i) => ({ taskId: task.id, kind: "build" as const, model: run.model, requestedModel: run.requestedModel, lane: names[i], brief: `${p.title}\n${p.brief}` })));
+      await step(run, "note", `Started a Hive of ${parts.length} agents: ${names.join(", ")}`);
+      return;
+    }
+
+    let out: { name: string; input: Record<string, unknown> };
+    if (run.lane && hive) {
+      const others = (await db.select({ lane: t.agentRuns.lane, brief: t.agentRuns.brief }).from(t.agentRuns)
+        .where(and(eq(t.agentRuns.taskId, task.id), isNotNull(t.agentRuns.lane), gt(t.agentRuns.createdAt, new Date(+new Date(run.createdAt) - 5_000)))))
+        .filter((x) => x.lane !== run.lane);
+      out = await loop(run, task, ctx, box, [...READ_TOOLS, ...WRITE_TOOLS, PAGE_TOOL, HIVE_TOOL],
+        `You are ${run.lane}, one agent in a Hive building this task together, side by side in the same working copy.\n\nYour part: ${run.brief ?? "(see plan)"}\n\nThe others:\n${others.map((x) => `- ${x.lane}: ${(x.brief ?? "").split("\n")[0]}`).join("\n") || "- (none)"}\n\n`
+        + `${hive.goal ? `Shared goal: ${hive.goal}\n` : ""}${hive.criteria.length ? `Acceptance criteria:\n${hive.criteria.map((c, i) => `${i + 1}. ${c.text}`).join("\n")}\n` : ""}`
+        + `\nStay in your part. Before editing a file another agent owns, agree it with them through hive_message. Messages from the Hive and the team reach you between steps.\n\n${ask}\n\n${planText}${imagesNote}`);
+      await postHive(task.id, run.lane, `Done: ${String(out.input.summary ?? "my part is finished").slice(0, 600)}`);
+      const flows = Array.isArray(out.input.flows) ? (out.input.flows as { title: string; mermaid: string; proof: string }[]).slice(0, 2) : [];
+      for (const f of flows) await db.insert(t.artifacts).values({ taskId: task.id, runId: run.id, kind: "flow", label: `${run.lane}: ${String(f.title)}`.slice(0, 120), path: "", body: String(f.mermaid).slice(0, 8000), note: String(f.proof ?? "").slice(0, 2000) });
+      if (!(await lastLane(task.id, run.id))) return;
+      // The last agent to finish wraps the Hive up: one summary of everyone's work, then the usual checks.
+      const done = await db.select().from(t.hiveMessages).where(and(eq(t.hiveMessages.taskId, task.id), gt(t.hiveMessages.createdAt, new Date(+new Date(run.createdAt) - 5_000))));
+      const summary = done.filter((m) => m.body.startsWith("Done: ")).map((m) => `**${m.fromName}:** ${m.body.slice(6)}`).join("\n\n");
+      out = { name: "finish", input: { summary: `The Hive finished.\n\n${summary}`, flows: [] } };
+    } else {
+      out = await loop(run, task, ctx, box, planOnly ? [...READ_TOOLS, FINISH_TOOL, PAGE_TOOL] : [...READ_TOOLS, ...WRITE_TOOLS, PAGE_TOOL],
+        `${planOnly ? "PLAN MODE: the team has not allowed edits. Do not change any file or run commands. Read the code and describe, file by file, exactly what you would change, then call finish with that as the summary.\n\n" : ""}${ask}\n\n${planText}${imagesNote}`);
+    }
     await agentSay(task, String(out.input.summary ?? "Build finished."));
     // What an eval replays: the commit this build started from and the change it made.
     if (ctx.repo) {
@@ -706,7 +758,19 @@ export async function execute(run: Run) {
     const { box } = await prepareBox(task, ctx.repo, run);
     const d = await sbx.diff(box, ctx.repo!.defaultBranch);
     if (!d.trim()) { await setTask(task.id, { readinessScore: 0, reviewNotes: "No changes found in the sandbox." }); return; }
-    const out = await loop(run, task, ctx, box, [...READ_TOOLS, PAGE_TOOL, REVIEW_TOOL], `${ask}\n\nDiff to review:\n\`\`\`diff\n${d.slice(0, 120000)}\n\`\`\``);
+    const crit = task.hive?.on && task.hive.criteria.length
+      ? `\n\nThis task has a shared goal${task.hive.goal ? ` ("${task.hive.goal}")` : ""}. Judge each acceptance criterion against the diff and report it in criteria:\n${task.hive.criteria.map((c, i) => `${i + 1}. ${c.text}`).join("\n")}` : "";
+    const out = await loop(run, task, ctx, box, [...READ_TOOLS, PAGE_TOOL, REVIEW_TOOL], `${ask}${crit}\n\nDiff to review:\n\`\`\`diff\n${d.slice(0, 120000)}\n\`\`\``);
+    if (crit && Array.isArray(out.input.criteria)) {
+      const verdicts = out.input.criteria as { index: number; met: boolean; evidence?: string }[];
+      const [cur] = await db.select({ hive: t.tasks.hive }).from(t.tasks).where(eq(t.tasks.id, task.id));
+      if (cur?.hive) {
+        const criteria = cur.hive.criteria.map((c, i) => { const v = verdicts.find((x) => Number(x.index) === i + 1); return v ? { ...c, met: !!v.met, evidence: v.evidence ? String(v.evidence).slice(0, 400) : undefined } : c; });
+        await setTask(task.id, { hive: { ...cur.hive, criteria } });
+        const met = criteria.filter((c) => c.met).length;
+        await step(run, "test", `Shared goal: ${met} of ${criteria.length} acceptance criteria met`, undefined, met === criteria.length);
+      }
+    }
     const SEV = ["critical", "high", "medium", "low"];
     const findings = (Array.isArray(out.input.findings) ? out.input.findings as t.Finding[] : [])
       .filter((f) => f && f.title).map((f) => ({ severity: (SEV.includes(f.severity) ? f.severity : "medium") as t.Severity, title: String(f.title).slice(0, 200), detail: f.detail ? String(f.detail).slice(0, 2000) : undefined, file: f.file ? String(f.file) : undefined }))

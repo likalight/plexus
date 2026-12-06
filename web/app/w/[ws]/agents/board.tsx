@@ -4,7 +4,8 @@ import { useEffect, useState } from "react";
 
 type Data = {
   repos: { id: string; name: string; tasks: { taskId: string; key: string; number: number; title: string; owner: string; status: string; mode: string;
-    files: string[]; watching: string[]; waitingOnApproval: boolean; agents: { name: string; role: string; engine: string; active: boolean; doing: string }[] }[] }[];
+    files: string[]; watching: string[]; waitingOnApproval: boolean; agents: { name: string; role: string; engine: string; active: boolean; doing: string }[];
+    hiveChat: { from: string; to: string | null; body: string }[] }[] }[];
   files: { path: string; tasks: string[] }[]; running: number; waiting: number;
 };
 
@@ -53,7 +54,7 @@ export function Board({ slug, initial }: { slug: string; initial: Data }) {
                 </Link>
                 <div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-2 md:border-l md:border-line-strong md:pl-3">
                   {x.agents.length ? x.agents.map((a) => (
-                    <div key={a.role} className={`rounded-[var(--radius-control)] border p-2.5 ${a.active ? "border-accent/50 bg-accent/5" : "border-line"}`}>
+                    <div key={`${a.role}-${a.name}`} className={`rounded-[var(--radius-control)] border p-2.5 ${a.active ? "border-accent/50 bg-accent/5" : "border-line"}`}>
                       <div className="flex items-center gap-1.5 text-[12.5px]">
                         <span className={`h-1.5 w-1.5 rounded-full ${a.active ? "bg-accent live-dot" : "bg-line-strong"}`} />
                         <span className="font-medium">{a.name}</span><span className="text-faint">{a.role}</span>
@@ -63,6 +64,12 @@ export function Board({ slug, initial }: { slug: string; initial: Data }) {
                       <div className="mt-1 text-[12px] text-muted line-clamp-2">{a.doing}</div>
                     </div>
                   )) : <div className="text-[12px] text-faint p-2">No agent has run yet.</div>}
+                  {x.hiveChat.length > 0 && (
+                    <Link href={`/w/${slug}/t/${x.number}`} className="sm:col-span-2 xl:col-span-4 rounded-[var(--radius-control)] border border-warn/30 bg-warn/5 p-2.5 block">
+                      <div className="text-[11px] uppercase tracking-[0.13em] text-warn mb-1">Hive · live</div>
+                      {x.hiveChat.map((m, i) => <div key={i} className="text-[12px] truncate"><span className="font-medium">{m.from}</span><span className="text-faint"> → {m.to ?? "all"}</span> <span className="text-muted">{m.body}</span></div>)}
+                    </Link>
+                  )}
                 </div>
               </div>
             ))}
