@@ -18,7 +18,7 @@
     "@auth/drizzle-adapter": "^1.11.3",
     "@octokit/rest": "^22.0.1",
     "@sparticuz/chromium": "^140.0.0",
-    "@vercel/blob": "^2.8.2",
+    "@vercel/blob": "^2.9.0",
     "@vercel/sandbox": "^3.9.1",
     "drizzle-orm": "^0.45.4",
     "gifenc": "^1.0.3",
@@ -27,9 +27,9 @@
     "next": "15.5.29",
     "next-auth": "^5.0.0-beta.32",
     "pg": "^8.23.1",
-    "playwright-core": "^1.55.0",
-    "react": "19.1.0",
-    "react-dom": "19.1.0",
+    "playwright-core": "^1.65.2",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
