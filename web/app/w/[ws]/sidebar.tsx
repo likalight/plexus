@@ -6,6 +6,8 @@ import { Logo } from "@/components/logo";
 import { Notifier } from "@/components/notifier";
 
 type Props = {
+  /** Event mode: only what a hackathon team needs (the rest stays reachable by URL). */
+  lean?: boolean;
   ws: { slug: string; name: string; avatar?: string | null }; user: { name: string }; role: string;
   weekTasks: number; inbox: number; support?: number; spaces: { slug: string; name: string }[];
 };
@@ -44,7 +46,7 @@ function ThemeSwitch() {
   return <button onClick={flip} className="text-[12px] text-muted hover:text-text">{light ? "Dark theme" : "Light theme"}</button>;
 }
 
-export function Sidebar({ ws, user, role, weekTasks, inbox, support = 0, spaces }: Props) {
+export function Sidebar({ ws, user, role, weekTasks, inbox, support = 0, spaces, lean = false }: Props) {
   const path = usePathname();
   const [open, setOpen] = useState(false);
   const base = `/w/${ws.slug}`;
@@ -87,20 +89,20 @@ export function Sidebar({ ws, user, role, weekTasks, inbox, support = 0, spaces 
           {item(base, "Home", I.home)}
           {item(`${base}/inbox`, "Inbox", I.inbox, inbox)}
           {group("Work")}
-          {item(`${base}/support`, "Support", I.support, support)}
-          {item(`${base}/ask`, "Ask", I.ask)}
+          {!lean && item(`${base}/support`, "Support", I.support, support)}
           {item(`${base}/tasks`, "Tasks", I.tasks)}
           {item(`${base}/plans`, "Plans", I.plans)}
-          {item(`${base}/automations`, "Automations", I.automations)}
+          {item(`${base}/ask`, "Ask", I.ask)}
+          {!lean && item(`${base}/automations`, "Automations", I.automations)}
           {group("Team context")}
           {item(`${base}/skills`, "Skills", I.skills)}
-          {item(`${base}/memory`, "Memory", I.memory)}
-          {item(`${base}/guides`, "Guides", I.guides)}
+          {!lean && item(`${base}/memory`, "Memory", I.memory)}
+          {!lean && item(`${base}/guides`, "Guides", I.guides)}
           {group("Insight")}
-          {item(`${base}/health`, "Health", I.health)}
-          {item(`${base}/model`, "Your model", I.model)}
+          {!lean && item(`${base}/health`, "Health", I.health)}
+          {!lean && item(`${base}/model`, "Your model", I.model)}
           {item(`${base}/usage`, "Usage", I.usage)}
-          {item(`${base}/audit`, "Audit log", I.audit)}
+          {!lean && item(`${base}/audit`, "Audit log", I.audit)}
           <div className="pt-4">{item(`${base}/settings`, "Settings", I.settings)}</div>
         </nav>
         <div className="border-t border-line p-3 space-y-2">

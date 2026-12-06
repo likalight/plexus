@@ -1,5 +1,6 @@
 import { CopyField } from "@/components/copy-field";
 import { connectCommands, liveCode } from "@/lib/connect";
+import { EVENT_NAME } from "@/lib/event";
 import Link from "next/link";
 import { and, eq } from "drizzle-orm";
 import { db, t } from "@/db";
@@ -19,6 +20,9 @@ import { Tokens } from "@/components/tokens";
 
 const TABS = [["you", "You"], ["general", "General"], ["team", "Team & roles"], ["rules", "Merge rules"], ["guardrails", "Guardrails"], ["models", "Models & keys"], ["repos", "Repositories"], ["support", "Support"], ["billing", "Billing"], ["integrations", "Integrations"], ["connections", "Agent tools (MCP)"], ["archived", "Archived"]] as const;
 
+/** Event mode keeps Settings to what a hackathon team uses; the other tabs still open by URL. */
+const LEAN_TABS: string[] = ["you", "general", "team", "models", "repos"];
+
 export default async function Settings({ params, searchParams }: { params: Promise<{ ws: string }>; searchParams: Promise<{ tab?: string; connect?: string }> }) {
   const { ws: slug } = await params;
   const { tab = "general", connect } = await searchParams;
@@ -30,7 +34,7 @@ export default async function Settings({ params, searchParams }: { params: Promi
       <PageHeader title="Settings" sub={admin ? ws.name : "Only admins can change settings"} />
       <div className="max-w-5xl mx-auto p-4 md:p-6 md:grid md:grid-cols-[180px_1fr] gap-6">
         <nav className="flex md:flex-col gap-1 overflow-x-auto mb-4 md:mb-0">
-          {TABS.map(([id, label]) => (
+          {TABS.filter(([id]) => !EVENT_NAME || LEAN_TABS.includes(id)).map(([id, label]) => (
             <Link key={id} href={`?tab=${id}`} className={`h-8 px-2.5 rounded-md text-[13px] flex items-center whitespace-nowrap ${tab === id ? "bg-raised text-text" : "text-muted hover:text-text"}`}>{label}</Link>
           ))}
         </nav>

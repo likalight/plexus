@@ -3,6 +3,7 @@ import { notFound, redirect } from "next/navigation";
 import { db, t } from "@/db";
 import { requireMember, HttpError } from "@/lib/authz";
 import { Sidebar } from "./sidebar";
+import { EVENT_NAME } from "@/lib/event";
 import { inboxItems } from "@/lib/inbox";
 import { kick } from "@/lib/runner";
 import { Suspense } from "react";
@@ -30,7 +31,7 @@ export default async function WorkspaceLayout({ children, params }: { children: 
 
   return (
     <div className="flex h-dvh overflow-hidden">
-      <Sidebar ws={{ slug: ws.slug, name: ws.name, avatar: ws.avatar }} user={{ name: user.name ?? user.email ?? "You" }} role={role}
+      <Sidebar lean={!!EVENT_NAME} ws={{ slug: ws.slug, name: ws.name, avatar: ws.avatar }} user={{ name: user.name ?? user.email ?? "You" }} role={role}
         weekTasks={weekTasks} inbox={inboxList.length} support={support} spaces={spaces} />
       <main className="flex-1 min-w-0 overflow-y-auto scroll-thin"><Suspense fallback={null}><ActionError /></Suspense>
         {ws.archived && <div className="border-b border-warn/30 bg-warn/10 px-4 md:px-6 py-2 text-[13px]">This workspace is archived and hidden from everyone&apos;s list. The owner can bring it back in Settings → General.</div>}
